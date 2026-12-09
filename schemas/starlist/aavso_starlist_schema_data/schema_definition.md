@@ -13,7 +13,7 @@
 
 | Title | JSON Field | Type | Unit | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
-| Observation Start Time | obs_time | str | None | UTC time at start of observation as an ISO 8601 date and time, `YYYY-MM-DDTHH:MM:SS` with an optional fraction of up to 6 digits and optional `Z` or `±HH:MM` offset (a space may replace the `T`); without an offset the time is UTC, such as 2021-06-15T03:45:00 or 2021-06-15T03:45:00Z. The date must exist: the pattern checks the form only, and the Python reader also refuses a date such as February 30 | "2021-06-15T03:45:00" |
+| Observation Start Time | obs_time | str | None | UTC time at start of observation as an ISO 8601 date and time, `YYYY-MM-DDTHH:MM:SS` with an optional fraction of up to 6 digits and optional `Z` or `±HH:MM` offset (a space may replace the `T`); without an offset the time is UTC, such as 2021-06-15T03:45:00 or 2021-06-15T03:45:00Z. The pattern checks the form only: it also matches a date that does not exist, such as February 30, and year 0000, which some date libraries cannot read, so software that reads the file must check the date itself | "2021-06-15T03:45:00" |
 | Site Latitude | site_lat | float | degree | Latitude of the observing site, positive north | -41.56896 |
 | Site Longitude | site_lon | float | degree | Longitude of the observing site, positive east | -71.23841 |
 | Site Elevation | site_elev | float | meter | Observer's elevation above mean sea level, from -500 to 9000, a sanity range | 211.0 |
@@ -45,8 +45,8 @@
 
 | Title | JSON Field | Type | Unit | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
-| X-coordinate | x | float | pixel | X-coordinate of the star center (in pixel coordinates) | 1206.78 |
-| Y-coordinate | y | float | pixel | Y-coordinate of the star center (in pixel coordinates) | 620.1 |
+| X-coordinate | x | float | pixel | X-coordinate of the star center (in pixel coordinates), with 0 at the center of the first pixel. The star must lie within the image and `x` may not be negative, so `x` is from 0 to the star list's `width` minus 0.5; the schema itself can only check that it is from 0 to 32767, the largest `width` allowed | 1206.78 |
+| Y-coordinate | y | float | pixel | Y-coordinate of the star center (in pixel coordinates), with 0 at the center of the first pixel. The star must lie within the image and `y` may not be negative, so `y` is from 0 to the star list's `height` minus 0.5; the schema itself can only check that it is from 0 to 32767, the largest `height` allowed | 620.1 |
 | Right Ascension | ra | float | degree | Right Ascension of the star (in decimal degrees), in the ICRS reference frame | 212.56789 |
 | Declination | dec | float | degree | Declination of the star (in decimal degrees), in the ICRS reference frame | -12.12345 |
 | Star Count | tot_count | float | adu | Total integrated counts of the star, background-subtracted | 156700.4 |

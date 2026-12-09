@@ -7,7 +7,6 @@ point.
 """
 
 import copy
-import datetime
 import decimal
 import json
 import math
@@ -23,7 +22,6 @@ from typing import Annotated, NamedTuple, Union, get_args, get_origin
 import numpy as np
 from astropy.table import MaskedColumn, Table
 from pydantic import (
-    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -273,43 +271,13 @@ _NUMBER_ONLY = BeforeValidator(_reject_bool_and_str)
 # alike: a date, an uppercase T or a space, a time with an optional fraction
 # of up to 6 digits, and an optional uppercase Z or +HH:MM/-HH:MM offset.
 # [0-9] rather than \d, which some regex engines read as any Unicode digit.
+# The pattern is the whole rule: it matches February 30 and year 0000, and
+# the models add no rule to the JSON schema's.
 _OBS_TIME_PATTERN = (
     r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
     r"[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
     r"(\.[0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])?$"
 )
-
-
-def _check_iso_datetime(value):
-    """
-    Check that an ``obs_time`` of the right form is a real date and time.
-
-    The field's ``pattern`` (`_OBS_TIME_PATTERN`) checks the form; this
-    checks what a regex cannot, such as February 30.
-
-    Parameters
-    ----------
-    value : str
-        The value of ``obs_time``, already matched against the pattern.
-
-    Returns
-    -------
-    str
-        ``value`` unchanged: the field keeps the file's text.
-
-    Raises
-    ------
-    ValueError
-        If ``datetime.datetime.fromisoformat`` cannot read ``value``.
-    """
-    try:
-        datetime.datetime.fromisoformat(value)
-    except ValueError:
-        raise ValueError(
-            "obs_time must be a valid ISO 8601 date and time, such as "
-            "2021-06-15T03:45:00 or 2021-06-15T03:45:00Z"
-        ) from None
-    return value
 
 
 class StarItem(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
@@ -322,8 +290,16 @@ class StarItem(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
         float,
         Field(
             ge=0,
+            le=32767,
             title="X-coordinate",
-            description="X-coordinate of the star center (in pixel coordinates)",
+            description=(
+                "X-coordinate of the star center (in pixel coordinates), "
+                "with 0 at the center of the first pixel. The star must lie "
+                "within the image and `x` may not be negative, so `x` is "
+                "from 0 to the star list's `width` minus 0.5; the schema "
+                "itself can only check that it is from 0 to 32767, the "
+                "largest `width` allowed"
+            ),
             json_schema_extra=dict(unit="pixel"),
             examples=[1206.78]
         ),
@@ -333,8 +309,16 @@ class StarItem(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
         float,
         Field(
             ge=0,
+            le=32767,
             title="Y-coordinate",
-            description="Y-coordinate of the star center (in pixel coordinates)",
+            description=(
+                "Y-coordinate of the star center (in pixel coordinates), "
+                "with 0 at the center of the first pixel. The star must lie "
+                "within the image and `y` may not be negative, so `y` is "
+                "from 0 to the star list's `height` minus 0.5; the schema "
+                "itself can only check that it is from 0 to 32767, the "
+                "largest `height` allowed"
+            ),
             json_schema_extra=dict(unit="pixel"),
             examples=[620.10]
         ),
@@ -460,13 +444,14 @@ class StarList(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
                 "to 6 digits and "
                 "optional `Z` or `±HH:MM` offset (a space may replace the "
                 "`T`); without an offset the time is UTC, such as "
-                "2021-06-15T03:45:00 or 2021-06-15T03:45:00Z. The date must "
-                "exist: the pattern checks the form only, and the Python "
-                "reader also refuses a date such as February 30"
+                "2021-06-15T03:45:00 or 2021-06-15T03:45:00Z. The pattern "
+                "checks the form only: it also matches a date that does "
+                "not exist, such as February 30, and year 0000, which some "
+                "date libraries cannot read, so software that reads the "
+                "file must check the date itself"
             ),
             examples=["2021-06-15T03:45:00"]
         ),
-        AfterValidator(_check_iso_datetime),
     ]
     site_lat: Annotated[
         float,
@@ -1388,6 +1373,8 @@ _1_INT_MAXIMA = {
     "width": 32767, "height": 32767, "stack": 32767, "adc_depth": 64,
     "largest_usable_adu_value": 2_147_483_647,
 }
+# No star can be further out than the largest image 1.0.0 allows.
+_1_STAR_ITEM_MAXIMA = {"x": 32767, "y": 32767}
 _1_MAX_STAR_LISTS = 1000
 _1_MAX_PHOTOMETRY_SOFTWARE = 100
 # Numeric fields 1.0.0 requires to be greater than 0 (0.4 allowed 0), strings
@@ -1405,37 +1392,6 @@ _1_OBS_TIME = re.compile(
     r"[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
     r"(\.[0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])?"
 )
-
-
-def _1_is_iso_datetime(value):
-    """
-    Tell whether a string is an ``obs_time`` 1.0.0 accepts, by its rule.
-
-    This is the 1.0.0 rule for ``obs_time`` as released (the field's
-    pattern and `_check_iso_datetime`), frozen with the migration like the
-    limits above: it is never edited, even if the live check changes.
-    ``fromisoformat`` can change between Python versions, which only affects
-    the calendar check (such as February 30), not the form.
-
-    Parameters
-    ----------
-    value : str
-        The ``obs_time`` of a star list from a 0.4 file.
-
-    Returns
-    -------
-    bool
-        True if the whole of ``value`` matches `_1_OBS_TIME` and
-        ``datetime.datetime.fromisoformat`` reads it; False otherwise, for
-        instance for a date alone, a lowercase ``t`` or month 13.
-    """
-    if _1_OBS_TIME.fullmatch(value) is None:
-        return False
-    try:
-        datetime.datetime.fromisoformat(value)
-    except ValueError:
-        return False
-    return True
 
 
 # Read a number in lax mode, as the frozen 0.4 models read a bool or a string
@@ -1554,6 +1510,40 @@ def _refuse_not_positive(record, names, path):
             )
 
 
+def _refuse_over_maximum(record, maxima, path):
+    """
+    Refuse a number that is over its maximum in 1.0.0.
+
+    Parameters
+    ----------
+    record : dict
+        A star list or star item from a 0.4 file, after `_repair_numbers`.
+    maxima : dict of str to int
+        The largest value 1.0.0 allows in each field of ``record`` that has
+        a new maximum.
+    path : str
+        Where ``record`` is in the file, such as ``star_lists[0]``, for the
+        error message.
+
+    Raises
+    ------
+    ValueError
+        If one of the fields holds a number over its maximum; the message
+        names the field. A value that is not a number is left for validation
+        to reject.
+    """
+    for name, limit in maxima.items():
+        # _repair_numbers has already read "70000" as 70000; _as_number also
+        # reads numbers upgrade() called directly may pass, such as numpy
+        # integers or ints too large for a float.
+        number = _as_number(record.get(name))
+        if number is not None and number > limit:
+            raise ValueError(
+                f"{path}.{name} is {record[name]!r}; "
+                + _1_CANNOT_UPGRADE.format(rule=f"allows at most {limit}")
+            )
+
+
 def _star_list_1(star_list, path):
     """
     Migrate one star list of a 0.4 file to schema version 1.0.0.
@@ -1579,12 +1569,13 @@ def _star_list_1(star_list, path):
     ------
     ValueError
         If the observer code is not 2 to 7 letters, ``obs_time`` is not of
-        the 1.0.0 form or not a real date and time, ``tel_manufac`` or ``tel_model`` is longer
+        the 1.0.0 form, ``tel_manufac`` or ``tel_model`` is longer
         than 31 characters or empty, an integer field is over its 1.0.0
         maximum, ``photometry_software`` has more than 100 entries,
         ``exposure``, ``egain``, ``largest_usable_adu_value`` or a star
-        item's ``count_err`` is not greater than 0, ``site_elev`` is outside
-        -500 to 9000, or ``refframe`` is not ``ICRS``.
+        item's ``count_err`` is not greater than 0, a star item's ``x`` or
+        ``y`` is over 32767, ``site_elev`` is outside -500 to 9000, or
+        ``refframe`` is not ``ICRS``.
     """
     star_list = _keep_defined(star_list, _aavso_starlist_v0_4.StarList)
     if not isinstance(star_list, dict):
@@ -1600,7 +1591,7 @@ def _star_list_1(star_list, path):
             )
         star_list["observer"] = observer.upper()
     obs_time = star_list.get("obs_time")
-    if isinstance(obs_time, str) and not _1_is_iso_datetime(obs_time):
+    if isinstance(obs_time, str) and not _1_OBS_TIME.fullmatch(obs_time):
         raise ValueError(
             f"{path}.obs_time is {obs_time!r}; "
             + _1_CANNOT_UPGRADE.format(
@@ -1631,16 +1622,7 @@ def _star_list_1(star_list, path):
             f"{path}.site_elev is {star_list['site_elev']!r}; "
             + _1_CANNOT_UPGRADE.format(rule=f"allows {low} to {high}")
         )
-    for name, limit in _1_INT_MAXIMA.items():
-        # _repair_numbers has already read "70000" as 70000; _as_number also
-        # reads numbers upgrade() called directly may pass, such as numpy
-        # integers or ints too large for a float.
-        number = _as_number(star_list.get(name))
-        if number is not None and number > limit:
-            raise ValueError(
-                f"{path}.{name} is {star_list[name]!r}; "
-                + _1_CANNOT_UPGRADE.format(rule=f"allows at most {limit}")
-            )
+    _refuse_over_maximum(star_list, _1_INT_MAXIMA, path)
     software = star_list.get("photometry_software")
     if isinstance(software, (list, tuple)):
         _refuse_over_limit(
@@ -1654,6 +1636,9 @@ def _star_list_1(star_list, path):
                 _repair_numbers(item, _0_4_STAR_ITEM_FLOATS)
                 _refuse_not_positive(
                     item, _1_POSITIVE_STAR_ITEM, f"{path}.staritems[{index}]"
+                )
+                _refuse_over_maximum(
+                    item, _1_STAR_ITEM_MAXIMA, f"{path}.staritems[{index}]"
                 )
         star_list["staritems"] = items
     return star_list

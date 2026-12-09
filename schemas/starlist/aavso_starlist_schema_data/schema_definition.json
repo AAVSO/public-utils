@@ -26,20 +26,22 @@
       "description": "Definition of individual entries in an AAVSO star list.",
       "properties": {
         "x": {
-          "description": "X-coordinate of the star center (in pixel coordinates)",
+          "description": "X-coordinate of the star center (in pixel coordinates), with 0 at the center of the first pixel. The star must lie within the image and `x` may not be negative, so `x` is from 0 to the star list's `width` minus 0.5; the schema itself can only check that it is from 0 to 32767, the largest `width` allowed",
           "examples": [
             1206.78
           ],
+          "maximum": 32767,
           "minimum": 0,
           "title": "X-coordinate",
           "type": "number",
           "unit": "pixel"
         },
         "y": {
-          "description": "Y-coordinate of the star center (in pixel coordinates)",
+          "description": "Y-coordinate of the star center (in pixel coordinates), with 0 at the center of the first pixel. The star must lie within the image and `y` may not be negative, so `y` is from 0 to the star list's `height` minus 0.5; the schema itself can only check that it is from 0 to 32767, the largest `height` allowed",
           "examples": [
             620.1
           ],
+          "maximum": 32767,
           "minimum": 0,
           "title": "Y-coordinate",
           "type": "number",
@@ -143,7 +145,7 @@
       "description": "Definition of the header section of an AAVSO star list schema.",
       "properties": {
         "obs_time": {
-          "description": "UTC time at start of observation as an ISO 8601 date and time, `YYYY-MM-DDTHH:MM:SS` with an optional fraction of up to 6 digits and optional `Z` or `\u00b1HH:MM` offset (a space may replace the `T`); without an offset the time is UTC, such as 2021-06-15T03:45:00 or 2021-06-15T03:45:00Z. The date must exist: the pattern checks the form only, and the Python reader also refuses a date such as February 30",
+          "description": "UTC time at start of observation as an ISO 8601 date and time, `YYYY-MM-DDTHH:MM:SS` with an optional fraction of up to 6 digits and optional `Z` or `\u00b1HH:MM` offset (a space may replace the `T`); without an offset the time is UTC, such as 2021-06-15T03:45:00 or 2021-06-15T03:45:00Z. The pattern checks the form only: it also matches a date that does not exist, such as February 30, and year 0000, which some date libraries cannot read, so software that reads the file must check the date itself",
           "examples": [
             "2021-06-15T03:45:00"
           ],

@@ -40,6 +40,7 @@ from aavso_starlist_schema import (
     _1_POSITIVE_STAR_LIST,
     _1_REFFRAME,
     _1_SITE_ELEV_RANGE,
+    _1_STAR_ITEM_MAXIMA,
     _MIGRATIONS,
     _OBS_TIME_PATTERN,
     SCHEMA_VERSION,
@@ -51,7 +52,6 @@ from aavso_starlist_schema import (
     StarList,
     StarListSet,
     UnsupportedSchemaVersionError,
-    _1_is_iso_datetime,
     _generation,
     _Migration,
     _parse_semver,
@@ -1777,12 +1777,6 @@ def _set_1001_star_lists(data):
             id="obs-time-month-13",
         ),
         pytest.param(
-            _set_one(("star_lists", 0, "obs_time"), "2021-02-30T00:00:00"),
-            "star_lists[0].obs_time",
-            "requires obs_time of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|±HH:MM]",
-            id="obs-time-february-30",
-        ),
-        pytest.param(
             _set_one(("star_lists", 0, "obs_time"), "2021-06-15T03:45:00+00:60"),
             "star_lists[0].obs_time",
             "requires obs_time of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|±HH:MM]",
@@ -1891,6 +1885,18 @@ def _set_1001_star_lists(data):
             id="count-err-zero",
         ),
         pytest.param(
+            _set_one(("star_lists", 0, "staritems", 1, "x"), 32767.5),
+            "star_lists[0].staritems[1].x",
+            "is 32767.5; schema version 1.0.0 allows at most 32767",
+            id="x-just-over",
+        ),
+        pytest.param(
+            _set_one(("star_lists", 0, "staritems", 0, "x"), "40000"),
+            "star_lists[0].staritems[0].x",
+            "is 40000.0; schema version 1.0.0 allows at most 32767",
+            id="x-too-large-as-string",
+        ),
+        pytest.param(
             _set_one(("star_lists", 0, "site_elev"), -500.5),
             "star_lists[0].site_elev",
             "is -500.5; schema version 1.0.0 allows -500 to 9000",
@@ -1930,14 +1936,15 @@ def _set_1001_star_lists(data):
 )
 def test_0_4_file_the_new_generation_cannot_hold_is_rejected(mutate, path, problem):
     # A 0.4 file may hold a value 1.0.0 has no form for: an observer code
-    # that is not 2 to 7 letters, an obs_time not of the 1.0.0 form or not a
-    # real date and time, a telescope string longer than 31 characters, an integer
+    # that is not 2 to 7 letters, an obs_time not of the 1.0.0 form, a
+    # telescope string longer than 31 characters, an integer
     # over its new maximum (also as a string, which the frozen 0.4 model
     # accepts), more star lists or software entries than 1.0.0 allows, a 0
     # where 1.0.0 requires more than 0 (exposure, egain, the largest usable
-    # adu value, a star's count error), a site elevation outside -500 to
-    # 9000, an empty telescope manufacturer or model, or a reference frame
-    # other than ICRS.
+    # adu value, a star's count error), a star's x over 32767 (also as a
+    # string; y goes through the same loop), a site elevation outside
+    # -500 to 9000, an empty telescope
+    # manufacturer or model, or a reference frame other than ICRS.
     # The migration refuses it naming the field: through the model that is
     # the usual ValidationError, not a MigrationResultError; from upgrade()
     # it is the ValueError itself. The refusal comes before the warning, so
@@ -1981,6 +1988,15 @@ def test_0_4_migration_limits_match_the_current_models():
         )
         for name in int_fields(StarList)
     }
+    # Exactly the star item fields with a maximum the frozen 0.4 models lack
+    # (x and y; dec had its maximum of 90 already) are refused over it.
+    item_properties = StarItem.model_json_schema()["properties"]
+    item_properties_0_4 = _aavso_starlist_v0_4.StarItem.model_json_schema()["properties"]
+    assert _1_STAR_ITEM_MAXIMA == {
+        name: prop["maximum"]
+        for name, prop in item_properties.items()
+        if "maximum" in prop and "maximum" not in item_properties_0_4[name]
+    }
     assert _1_MAX_PHOTOMETRY_SOFTWARE == properties["photometry_software"]["maxItems"]
     assert _1_MAX_STAR_LISTS == set_properties["star_lists"]["maxItems"]
     # Exactly the fields the migration refuses a 0 in have an exclusive
@@ -2019,7 +2035,6 @@ def test_0_4_migration_limits_match_the_current_models():
         ("2021-06-15T03:45:00.123456", True),
         ("2021-06-15T03:45:00+05:30", True),
         ("2021-06-15T03:45:00-07:00", True),
-        ("2020-02-29T00:00:00", True),
         ("2021-06-15", False),
         ("2021-06-15T03", False),
         ("20210615T034500", False),
@@ -2035,9 +2050,9 @@ def test_0_4_migration_limits_match_the_current_models():
         ("2021-06-15T03:45:00+24:00", False),
         ("2021-06-15T03:45:60", False),
         ("2016-12-31T23:59:60Z", False),
-        ("2021-02-30T00:00:00", False),
-        ("2021-02-29T00:00:00", False),
+        ("2021-02-30T00:00:00", True),
         ("2021-00-10T00:00:00", False),
+        ("0000-01-01T00:00:00", True),
         ("2021-06-15T03:45:00z", False),
         ("2021-06-15x03:45:00", False),
         ("2021-06-15T03:45:00\n", False),
@@ -2045,10 +2060,9 @@ def test_0_4_migration_limits_match_the_current_models():
 )
 def test_0_4_migration_obs_time_rule_matches_the_current_model(value, valid):
     # The migration carries its own frozen copy of the 1.0.0 obs_time rule
-    # (pattern and calendar check), since it is frozen once released; it must
-    # agree with the live model, pattern and validator together. Valid while
-    # 1 is the current generation: once it is left, compare against the
-    # frozen 1 models instead.
+    # (its pattern), since it is frozen once released; it must
+    # agree with the live model. Valid while 1 is the current generation:
+    # once it is left, compare against the frozen 1 models instead.
     data = StarList.from_examples().model_dump()
     data["obs_time"] = value
     try:
@@ -2059,7 +2073,7 @@ def test_0_4_migration_obs_time_rule_matches_the_current_model(value, valid):
         accepted = True
 
     assert accepted is valid
-    assert _1_is_iso_datetime(value) is valid
+    assert (_1_OBS_TIME.fullmatch(value) is not None) is valid
 
 
 def test_obs_time_pattern_matches_the_frozen_migration_rule():
@@ -2080,14 +2094,16 @@ def test_0_4_migration_number_field_lists_match_the_frozen_0_4_models():
 
 def test_0_4_file_at_the_new_limits_is_upgraded():
     # A 0.4 file exactly at every 1.0.0 limit (telescope strings, integer
-    # maxima, star lists and software entries) is upgraded, with the
-    # warning, and keeps its values.
+    # maxima, a star's x and y, star lists and software entries) is
+    # upgraded, with the warning, and keeps its values.
     data = _written_at_0_4()
     star_list = data["star_lists"][1]
     for name, limit in _1_MAX_STRING_LENGTHS.items():
         star_list[name] = "x" * limit
     for name, limit in _1_INT_MAXIMA.items():
         star_list[name] = limit
+    for name, limit in _1_STAR_ITEM_MAXIMA.items():
+        star_list["staritems"][0][name] = limit
     star_list["photometry_software"] = ["bandaid 1.2.3"] * _1_MAX_PHOTOMETRY_SOFTWARE
     data["star_lists"] = [star_list] * _1_MAX_STAR_LISTS
 
@@ -2100,7 +2116,27 @@ def test_0_4_file_at_the_new_limits_is_upgraded():
         assert getattr(upgraded, name) == "x" * limit
     for name, limit in _1_INT_MAXIMA.items():
         assert getattr(upgraded, name) == limit
+    for name, limit in _1_STAR_ITEM_MAXIMA.items():
+        assert getattr(upgraded.staritems[0], name) == limit
     assert len(upgraded.photometry_software) == _1_MAX_PHOTOMETRY_SOFTWARE
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["2021-02-30T00:00:00", "0000-01-01T00:00:00"],
+    ids=["february-30", "year-0000"],
+)
+def test_0_4_file_with_a_date_the_pattern_allows_is_upgraded(value):
+    # The upgrade checks only the form of obs_time, as the 1.0.0 model
+    # does, so a 0.4 file with February 30 or year 0000 is upgraded, with
+    # the warning, and keeps its text.
+    data = _written_at_0_4()
+    data["star_lists"][0]["obs_time"] = value
+
+    with pytest.warns(SchemaMigrationWarning):
+        result = StarListSet.model_validate(data)
+
+    assert result.star_lists[0].obs_time == value
 
 
 def test_0_4_migration_handles_tuples_and_other_mappings():

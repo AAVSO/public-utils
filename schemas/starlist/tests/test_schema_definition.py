@@ -17,6 +17,7 @@ from aavso_starlist_schema import (
     StarItem,
     StarList,
     StarListSet,
+    UnsupportedSchemaVersionError,
     _generate_markdown,
     _is_missing,
     _type_name,
@@ -743,12 +744,16 @@ def test_observer_rejects_anything_but_2_to_7_uppercase_letters(value):
         "2021-06-15T03:45:00.123456",
         "2021-06-15T03:45:00+05:30",
         "2021-06-15T03:45:00-07:00",
-        "2020-02-29T00:00:00",
+        "2021-02-30T00:00:00",
+        "0000-01-01T00:00:00",
     ],
-    ids=["plain", "z", "space", "microseconds", "plus-offset", "minus-offset", "leap-day"],
+    ids=["plain", "z", "space", "microseconds", "plus-offset", "minus-offset",
+         "february-30", "year-0000"],
 )
 def test_obs_time_accepts_the_1_0_0_form(value):
     # obs_time of the 1.0.0 form is accepted and kept as the file's text.
+    # February 30 and year 0000 are of the form, so they are accepted: the
+    # models check only what the JSON schema can state.
     data = StarList.from_examples().model_dump()
     data["obs_time"] = value
 
@@ -773,20 +778,16 @@ def test_obs_time_accepts_the_1_0_0_form(value):
         "2021-06-15T03:45:00+00:60",
         "2021-06-15T03:45:00+00:99",
         "2021-06-15T03:45:60",
-        "2021-02-30T00:00:00",
-        "2021-02-29T00:00:00",
         "2021-00-10T00:00:00",
     ],
     ids=["date-only", "hour-only", "basic", "week-date", "lowercase-t", "lowercase-z",
          "seven-digit-fraction", "offset-without-colon", "other-separator", "month-13",
          "hour-24", "text", "offset-minute-60", "offset-minute-99", "second-60",
-         "february-30", "february-29-non-leap", "month-00"],
+         "month-00"],
 )
 def test_obs_time_rejects_anything_but_the_1_0_0_form(value):
     # A string not of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|+HH:MM] is
-    # refused by the pattern, and one of that form that is not a real date
-    # and time (month 13, hour 24) by the check that follows it; either way
-    # the error is located at the field.
+    # refused by the pattern, with the error located at the field.
     data = StarList.from_examples().model_dump()
     data["obs_time"] = value
 
@@ -795,7 +796,7 @@ def test_obs_time_rejects_anything_but_the_1_0_0_form(value):
 
     error = excinfo.value.errors()[0]
     assert error["loc"] == ("obs_time",)
-    assert error["type"] in ("string_pattern_mismatch", "value_error")
+    assert error["type"] == "string_pattern_mismatch"
 
 
 def test_obs_time_schema_has_a_pattern_and_no_format():
@@ -829,6 +830,42 @@ def test_int_field_rejects_one_over_its_maximum(field_name, limit):
         StarList.model_validate(data)
 
     assert excinfo.value.errors()[0]["loc"] == (field_name,)
+
+
+@pytest.mark.parametrize("field_name", ["x", "y"])
+def test_star_position_rejects_more_than_the_largest_image_size(field_name):
+    # No star can be further out than the largest image allowed, so a
+    # position over 32767 is refused, naming the field and the limit.
+    data = StarItem.from_examples().model_dump()
+    data[field_name] = 32767.001
+
+    with pytest.raises(ValidationError, match="less than or equal to 32767") as excinfo:
+        StarItem.model_validate(data)
+
+    assert excinfo.value.errors()[0]["loc"] == (field_name,)
+
+
+@pytest.mark.parametrize(
+    "model, field_name, value, error",
+    [
+        (StarList, "observer", "MMU\n", ValidationError),
+        (StarList, "refframe", "ICRS\n", ValidationError),
+        (StarListSet, "schema_version", SCHEMA_VERSION + "\n", UnsupportedSchemaVersionError),
+    ],
+    ids=["observer", "refframe", "schema_version"],
+)
+def test_pattern_fields_reject_a_trailing_newline(model, field_name, value, error):
+    # The README says the models refuse one trailing newline in each field
+    # with a pattern, which a JSON Schema validator built on Python's re
+    # accepts because its $ also matches before a final newline (obs_time is
+    # tested with its other values in test_migration.py). The version
+    # is read before the models are, so it is refused as a version that
+    # cannot be understood.
+    data = model.from_examples().model_dump()
+    data[field_name] = value
+
+    with pytest.raises(error):
+        model.model_validate(data)
 
 
 def test_star_lists_accepts_the_maximum_number():
@@ -984,6 +1021,13 @@ def test_reference_schema_states_the_1_0_0_limits():
         assert types[0]["maximum"] == limit, name
     star_item = schema["$defs"]["StarItem"]["properties"]
     assert star_item["count_err"]["exclusiveMinimum"] == 0
+    for name, size in (("x", "width"), ("y", "height")):
+        assert star_item[name]["minimum"] == 0, name
+        assert star_item[name]["maximum"] == INT_MAXIMA[size], name
+        # The description carries the rule the schema cannot check.
+        assert (
+            f"from 0 to the star list's `{size}` minus 0.5" in star_item[name]["description"]
+        ), name
     for name in ("exposure", "egain", "largest_usable_adu_value"):
         assert star_list[name]["exclusiveMinimum"] == 0, name
     assert star_list["site_elev"]["minimum"] == -500
