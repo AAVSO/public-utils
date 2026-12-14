@@ -1823,6 +1823,3 @@ def cli():
 
     fire.Fire({"validate": _report_validation, "write-schema": write_schema})
 
-
-if __name__ == "__main__":
-    cli()
