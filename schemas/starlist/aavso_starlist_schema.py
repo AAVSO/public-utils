@@ -633,12 +633,7 @@ class StarList(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
                 "Bias (offset) level of this frame in adu: the value "
                 "`bkgd_count` would hold with no photon arrivals and no dark "
                 "current, in the pixel values the counts in this star list "
-                "were measured from. For a frame the vendor has "
-                "dark-subtracted and then offset to keep pixel values "
-                "positive, this is that fixed offset. For a raw frame with no "
-                "dark, flat or bias correction, it is the mean level of a "
-                "bias frame. It is 0 if the bias or offset has already been "
-                "subtracted from the pixel values. None if not available."
+                "were measured from. None if not available."
             ),
             json_schema_extra=dict(unit="adu"),
             examples=[1000.0]

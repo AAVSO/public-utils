@@ -523,7 +523,7 @@ def test_bkgd_count_markdown_row():
     row = _markdown_row(StarItem, "bkgd_count")
 
     assert row["Unit"] == "adu"
-    assert row["Description"] == "Background count level per pixel in the vicinity of the star"
+    assert row["Description"] == "Background count level per pixel in the vicinity of the star."
 
 
 @pytest.mark.parametrize("bias", [1000.0, 0.0, None], ids=["number", "zero", "none"])
@@ -997,10 +997,9 @@ def test_reference_schema_states_the_1_0_0_limits():
     for name, size in (("x", "width"), ("y", "height")):
         assert star_item[name]["minimum"] == 0, name
         assert star_item[name]["maximum"] == INT_MAXIMA[size], name
-        # The description carries the rule the schema cannot check.
-        assert (
-            f"from 0 to the star list's `{size}` minus 0.5" in star_item[name]["description"]
-        ), name
+        # The description says where pixel 0 is. The rule the schema cannot
+        # check, that the star lies within the image, is in the README.
+        assert "0 at the center of the first pixel" in star_item[name]["description"], name
     for name in ("exposure", "egain", "largest_usable_adu_value"):
         assert star_list[name]["exclusiveMinimum"] == 0, name
     assert star_list["site_elev"]["minimum"] == -500
