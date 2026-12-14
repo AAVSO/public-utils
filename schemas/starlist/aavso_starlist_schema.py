@@ -900,8 +900,8 @@ _PACKAGE_VERSION_BEFORE_1 = re.compile(r"0\.[01](\.\d+)?\.dev\d+(\+.*)?")
 # that commit.
 _BEFORE_1 = (
     "File has schema_version {version!r}; this package reads schema 1.0.0 and "
-    "later only. Versions before 1.0.0 were last read at commit 78179ca of "
-    "AAVSO/public-utils; see the README."
+    "later only. Released versions before 1.0.0 were last read at commit 78179ca "
+    "of AAVSO/public-utils; see the README."
 )
 
 
@@ -1051,7 +1051,7 @@ def _version_pattern():
     Returns
     -------
     str
-        Anchored regex listing each version, e.g. ``^(0\\.2\\.0|0\\.2\\.1)$``.
+        Anchored regex listing each version, e.g. ``^(1\\.0\\.0|1\\.0\\.1)$``.
     """
     current_generation = _generation(SCHEMA_VERSION)
     versions = [
