@@ -145,12 +145,12 @@
       "description": "Definition of the header section of an AAVSO star list schema.",
       "properties": {
         "obs_time": {
-          "description": "UTC time at start of observation as an ISO 8601 date and time, `YYYY-MM-DDTHH:MM:SS` with an optional fraction of up to 6 digits and optional `Z` or `\u00b1HH:MM` offset (a space may replace the `T`); without an offset the time is UTC, such as 2021-06-15T03:45:00 or 2021-06-15T03:45:00Z. The pattern checks the form only: it also matches a date that does not exist, such as February 30, and year 0000, which some date libraries cannot read, so software that reads the file must check the date itself",
+          "description": "UTC time at start of observation as an ISO 8601 date and time, `YYYY-MM-DDTHH:MM:SS` with an optional fraction of up to 6 digits and an optional `Z` or `+00:00` (a space may replace the `T`), such as 2021-06-15T03:45:00 or 2021-06-15T03:45:00Z. No other offset is allowed: the time is UTC with or without the `Z` or `+00:00`. The pattern checks the form only: it also matches a date that does not exist, such as February 30, and year 0000, which some date libraries cannot read, so software that reads the file must check the date itself",
           "examples": [
             "2021-06-15T03:45:00"
           ],
           "maxLength": 63,
-          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])?$",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,6})?(Z|\\+00:00)?$",
           "scale": "UTC",
           "title": "Observation Start Time",
           "type": "string",

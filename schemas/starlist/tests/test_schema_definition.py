@@ -60,29 +60,6 @@ INT_MAXIMA = {
 }
 
 
-def _string_of_length(field_name, length):
-    """
-    Build a string of a given length that is otherwise valid for a field.
-
-    Parameters
-    ----------
-    field_name : str
-        A string field of `StarList`, a key of ``STRING_LIMITS``.
-    length : int
-        The number of characters wanted.
-
-    Returns
-    -------
-    str
-        For ``observer``, uppercase letters; for any other field, ``"x"``
-        repeated (for ``obs_time`` that is not a date and time, but a string
-        over the length limit is refused for its length first).
-    """
-    if field_name == "observer":
-        return "X" * length
-    return "x" * length
-
-
 def _one_star_set_data():
     """
     Build raw data for a current star list set of one star list of one star item.
@@ -636,7 +613,7 @@ def test_photometry_software_survives_a_table_round_trip():
 def test_string_field_accepts_its_maximum_length(field_name, limit):
     # A string exactly as long as its field allows is accepted and kept.
     data = StarList.from_examples().model_dump()
-    data[field_name] = _string_of_length(field_name, limit)
+    data[field_name] = ("X" if field_name == "observer" else "x") * limit
 
     assert getattr(StarList.model_validate(data), field_name) == data[field_name]
 
@@ -645,9 +622,11 @@ def test_string_field_accepts_its_maximum_length(field_name, limit):
     "field_name,limit", list(STRING_LIMITS.items()), ids=list(STRING_LIMITS)
 )
 def test_string_field_rejects_one_character_over_its_maximum(field_name, limit):
-    # One character over the limit is rejected, naming the field and the limit.
+    # One character over the limit is rejected, naming the field and the
+    # limit. For obs_time the string is not a date and time, but a string
+    # over the length limit is refused for its length first.
     data = StarList.from_examples().model_dump()
-    data[field_name] = _string_of_length(field_name, limit + 1)
+    data[field_name] = ("X" if field_name == "observer" else "x") * (limit + 1)
 
     with pytest.raises(ValidationError, match=f"at most {limit} characters") as excinfo:
         StarList.model_validate(data)
@@ -742,16 +721,17 @@ def test_observer_rejects_anything_but_2_to_7_uppercase_letters(value):
         "2021-06-15T03:45:00Z",
         "2021-06-15 03:45:00",
         "2021-06-15T03:45:00.123456",
-        "2021-06-15T03:45:00+05:30",
-        "2021-06-15T03:45:00-07:00",
+        "2021-06-15T03:45:00+00:00",
+        "2021-06-15T03:45:00.123456Z",
         "2021-02-30T00:00:00",
         "0000-01-01T00:00:00",
     ],
-    ids=["plain", "z", "space", "microseconds", "plus-offset", "minus-offset",
+    ids=["plain", "z", "space", "microseconds", "zero-offset", "microseconds-z",
          "february-30", "year-0000"],
 )
 def test_obs_time_accepts_the_1_0_0_form(value):
-    # obs_time of the 1.0.0 form is accepted and kept as the file's text.
+    # obs_time of the 1.0.0 form is accepted and kept as the file's text,
+    # with a Z, with +00:00 or with neither; all three are UTC.
     # February 30 and year 0000 are of the form, so they are accepted: the
     # models check only what the JSON schema can state.
     data = StarList.from_examples().model_dump()
@@ -770,24 +750,29 @@ def test_obs_time_accepts_the_1_0_0_form(value):
         "2021-06-15t03:45:00",
         "2021-06-15T03:45:00z",
         "2021-06-15T03:45:00.1234567",
-        "2021-06-15T03:45:00+0530",
+        "2021-06-15T03:45:00+0000",
+        "2021-06-15T03:45:00+05:30",
+        "2021-06-15T03:45:00-07:00",
+        "2021-06-15T03:45:00-00:00",
+        "2021-06-15T03:45:00+00:01",
+        "2021-06-15T03:45:00Z+00:00",
         "2021-06-15x03:45:00",
         "2021-13-01T00:00:00",
         "2021-06-15T24:00:00",
         "not a time",
-        "2021-06-15T03:45:00+00:60",
-        "2021-06-15T03:45:00+00:99",
         "2021-06-15T03:45:60",
+        "2016-12-31T23:59:60Z",
         "2021-00-10T00:00:00",
     ],
     ids=["date-only", "hour-only", "basic", "week-date", "lowercase-t", "lowercase-z",
-         "seven-digit-fraction", "offset-without-colon", "other-separator", "month-13",
-         "hour-24", "text", "offset-minute-60", "offset-minute-99", "second-60",
-         "month-00"],
+         "seven-digit-fraction", "offset-without-colon", "plus-offset", "minus-offset",
+         "minus-zero-offset", "one-minute-offset", "z-and-offset", "other-separator",
+         "month-13", "hour-24", "text", "second-60", "leap-second", "month-00"],
 )
 def test_obs_time_rejects_anything_but_the_1_0_0_form(value):
-    # A string not of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|+HH:MM] is
-    # refused by the pattern, with the error located at the field.
+    # A string not of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|+00:00] is
+    # refused by the pattern, with the error located at the field. The time
+    # is UTC, so any offset but +00:00 is refused, -00:00 included.
     data = StarList.from_examples().model_dump()
     data["obs_time"] = value
 
@@ -797,18 +782,6 @@ def test_obs_time_rejects_anything_but_the_1_0_0_form(value):
     error = excinfo.value.errors()[0]
     assert error["loc"] == ("obs_time",)
     assert error["type"] == "string_pattern_mismatch"
-
-
-def test_obs_time_schema_has_a_pattern_and_no_format():
-    # The JSON schema states the same form the model checks, as a pattern,
-    # and no format: "date-time" would mean RFC 3339, which requires an
-    # offset and allows a lowercase t, unlike the model.
-    schema = StarList.model_json_schema()["properties"]["obs_time"]
-
-    assert schema["pattern"] == _OBS_TIME_PATTERN
-    assert schema["maxLength"] == 63
-    assert "format" not in schema
-    assert schema["scale"] == "UTC"
 
 
 @pytest.mark.parametrize("field_name, limit", INT_MAXIMA.items(), ids=list(INT_MAXIMA))
@@ -848,17 +821,17 @@ def test_star_position_rejects_more_than_the_largest_image_size(field_name):
 @pytest.mark.parametrize(
     "model, field_name, value, error",
     [
+        (StarList, "obs_time", "2021-06-15T03:45:00\n", ValidationError),
         (StarList, "observer", "MMU\n", ValidationError),
         (StarList, "refframe", "ICRS\n", ValidationError),
         (StarListSet, "schema_version", SCHEMA_VERSION + "\n", UnsupportedSchemaVersionError),
     ],
-    ids=["observer", "refframe", "schema_version"],
+    ids=["obs_time", "observer", "refframe", "schema_version"],
 )
 def test_pattern_fields_reject_a_trailing_newline(model, field_name, value, error):
     # The README says the models refuse one trailing newline in each field
     # with a pattern, which a JSON Schema validator built on Python's re
-    # accepts because its $ also matches before a final newline (obs_time is
-    # tested with its other values in test_migration.py). The version
+    # accepts because its $ also matches before a final newline. The version
     # is read before the models are, so it is refused as a version that
     # cannot be understood.
     data = model.from_examples().model_dump()

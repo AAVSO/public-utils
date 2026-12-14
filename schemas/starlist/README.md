@@ -146,9 +146,10 @@ From 1.0.0 the models also require `observer` to be an AAVSO observer code of
 or `"1000"`) in every numeric field, as JSON Schema's `number` and `integer`
 types do; require `obs_time` to be a date and time of the ISO 8601 form
 `YYYY-MM-DDTHH:MM:SS`, with an optional fraction of up to 6 digits and an
-optional `Z` or `±HH:MM` offset, without which the time is UTC (a space may
-replace the `T`; a lowercase `t` or `z`, a date alone, the basic or
-week-date forms, month 13 and hour 24 are refused), checked by a
+optional `Z` or `+00:00` (a space may replace the `T`; the time is UTC with
+or without the `Z` or `+00:00`; any other offset, such as `+05:30` or
+`-00:00`, a lowercase `t` or `z`, a date alone, the basic or week-date forms,
+month 13 and hour 24 are refused), checked by a
 `pattern` the JSON schema states too; cap
 `tel_manufac` and `tel_model` at 31 characters; put an upper bound on
 `width`, `height` and `stack` (32767), `adc_depth` (64),
@@ -368,15 +369,8 @@ the migration raises `ValueError` naming the field, and `upgrade()` called
 directly raises that `ValueError` itself. Likewise the 0.4 to 1 migration
 uppercases an observer code of 2 to 7 letters and turns a boolean, a string or
 bytes (or a numpy wrapper of one) in a numeric field into the number the 0.4
-reader read it as, but refuses an observer code that is not 2 to 7 letters, an
-`obs_time` not of the 1.0.0 form (such as
-`2021-06-15`, `2021-06-15t03:45:00` or `20210615T034500`), a `tel_manufac` or
-`tel_model` longer than 31 characters or empty, an integer over its 1.0.0
-maximum, a star's `x` or `y` over 32767, more than 1000 star lists or more
-than 100 `photometry_software`
-entries, an `exposure`, `egain`, `largest_usable_adu_value` or `count_err`
-that is not greater than 0, a `site_elev` outside -500 to 9000, or a
-`refframe` other than `ICRS`. The field
+reader read it as, but refuses any other value the 1.0.0 rules listed above
+forbid. The field
 is named in the error message, not in pydantic's `loc` (which is empty), and
 only the first such problem is reported. Either way it is not a
 `MigrationResultError`, since the package is not at fault.

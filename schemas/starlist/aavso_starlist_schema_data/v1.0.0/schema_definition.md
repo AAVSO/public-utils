@@ -13,7 +13,7 @@
 
 | Title | JSON Field | Type | Unit | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
-| Observation Start Time | obs_time | str | None | UTC time at start of observation as an ISO 8601 date and time, `YYYY-MM-DDTHH:MM:SS` with an optional fraction of up to 6 digits and optional `Z` or `±HH:MM` offset (a space may replace the `T`); without an offset the time is UTC, such as 2021-06-15T03:45:00 or 2021-06-15T03:45:00Z. The pattern checks the form only: it also matches a date that does not exist, such as February 30, and year 0000, which some date libraries cannot read, so software that reads the file must check the date itself | "2021-06-15T03:45:00" |
+| Observation Start Time | obs_time | str | None | UTC time at start of observation as an ISO 8601 date and time, `YYYY-MM-DDTHH:MM:SS` with an optional fraction of up to 6 digits and an optional `Z` or `+00:00` (a space may replace the `T`), such as 2021-06-15T03:45:00 or 2021-06-15T03:45:00Z. No other offset is allowed: the time is UTC with or without the `Z` or `+00:00`. The pattern checks the form only: it also matches a date that does not exist, such as February 30, and year 0000, which some date libraries cannot read, so software that reads the file must check the date itself | "2021-06-15T03:45:00" |
 | Site Latitude | site_lat | float | degree | Latitude of the observing site, positive north | -41.56896 |
 | Site Longitude | site_lon | float | degree | Longitude of the observing site, positive east | -71.23841 |
 | Site Elevation | site_elev | float | meter | Observer's elevation above mean sea level, from -500 to 9000, a sanity range | 211.0 |

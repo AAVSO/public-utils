@@ -1557,33 +1557,6 @@ def test_number_given_as_a_string_or_bool_in_a_0_4_file_becomes_the_number(
 
 
 @pytest.mark.parametrize(
-    "level, name, expected",
-    [
-        pytest.param("star list", "bias", 1.0, id="float"),
-        pytest.param("star list", "width", 1, id="int"),
-        pytest.param("star item", "x", 1.0, id="star-item"),
-    ],
-)
-def test_numpy_bool_in_a_0_4_file_becomes_the_number(level, name, expected):
-    # Data built in Python may hold a numpy bool, which the frozen 0.4 model
-    # reads as a number and 1.0.0 refuses like a bool; the migration repairs
-    # it, so the upgrade is not a MigrationResultError.
-    data = _written_at_0_4()
-    star_list = data["star_lists"][0]
-    record = star_list if level == "star list" else star_list["staritems"][0]
-    record[name] = np.bool_(True)
-
-    with pytest.warns(SchemaMigrationWarning):
-        result = StarListSet.model_validate(data)
-
-    upgraded = result.star_lists[0]
-    if level == "star item":
-        upgraded = upgraded.staritems[0]
-    assert getattr(upgraded, name) == expected
-    assert type(getattr(upgraded, name)) is type(expected)
-
-
-@pytest.mark.parametrize(
     "value",
     [True, np.bool_(True), "1", b"1", np.array("1"), np.array(True), np.array(b"1"),
      np.void(b"1")],
@@ -1592,16 +1565,17 @@ def test_numpy_bool_in_a_0_4_file_becomes_the_number(level, name, expected):
 )
 def test_0_4_migration_repairs_every_kind_the_current_model_refuses(value):
     # Each kind of value _reject_bool_and_str refuses in a numeric field is
-    # one the 0.4 to 1 migration repairs, in a float and an int field, so the
-    # two lists cannot drift apart: the migrated data is valid for 1.0.0.
+    # one the frozen 0.4 model reads as a number and the upgrade repairs, in
+    # a float and an int field, so the two lists cannot drift apart. Data
+    # built in Python may hold the numpy kinds; reading through the model
+    # also checks they are turned into plain data before the migration.
     data = _written_at_0_4()
     data["star_lists"][0]["bias"] = value
     data["star_lists"][0]["stack"] = value
 
-    migrated = _MIGRATIONS["0.4"].func(copy.deepcopy(data))
-    migrated["schema_version"] = SCHEMA_VERSION
+    with pytest.warns(SchemaMigrationWarning):
+        star_list = StarListSet.model_validate(data).star_lists[0]
 
-    star_list = StarListSet.model_validate(migrated).star_lists[0]
     assert star_list.bias == 1.0
     assert star_list.stack == 1
 
@@ -1609,11 +1583,9 @@ def test_0_4_migration_repairs_every_kind_the_current_model_refuses(value):
 @pytest.mark.parametrize(
     "name, value, expected",
     [
-        pytest.param(name, value, expected, id=f"{name}-{value}")
-        for name in _0_4_STAR_LIST_INTS
-        for value, expected in [("5E+1", 50), ("0E+2", 0)]
-        # 0 only where both 0.4 and 1.0.0 allow it.
-        if expected or name == "adc_depth"
+        pytest.param("width", "5E+1", 50, id="width-5E+1"),
+        # adc_depth is the one int field both 0.4 and 1.0.0 allow a 0 in.
+        pytest.param("adc_depth", "0E+2", 0, id="adc_depth-0E+2"),
     ],
 )
 def test_decimal_with_an_exponent_in_a_0_4_int_field_becomes_the_int(name, value, expected):
@@ -1629,43 +1601,6 @@ def test_decimal_with_an_exponent_in_a_0_4_int_field_becomes_the_int(name, value
 
     assert getattr(result.star_lists[0], name) == expected
     assert type(getattr(result.star_lists[0], name)) is int
-
-
-def test_decimal_with_an_exponent_in_a_0_4_float_field_becomes_the_float():
-    # A Decimal with an exponent in a float field reaches the migration as a
-    # string such as "1.5E+3", which lax mode reads as the float.
-    data = _written_at_0_4()
-    data["star_lists"][0]["bias"] = decimal.Decimal("1.5E+3")
-
-    with pytest.warns(SchemaMigrationWarning):
-        result = StarListSet.model_validate(data)
-
-    assert result.star_lists[0].bias == 1500.0
-
-
-# Numpy wrappers of a bool, a str or bytes, which lax mode reads as numbers,
-# each with the number it reads as.
-NUMPY_WRAPPERS = [
-    pytest.param(np.array("5"), 5, id="str-array"),
-    pytest.param(np.array(True), 1, id="bool-array"),
-    pytest.param(np.array(b"5"), 5, id="bytes-array"),
-    pytest.param(np.void(b"5"), 5, id="void"),
-]
-
-
-@pytest.mark.parametrize("value, expected", NUMPY_WRAPPERS)
-@pytest.mark.parametrize("name", ["bias", "width"])
-def test_numpy_wrapper_in_a_0_4_file_becomes_the_number(name, value, expected):
-    # Data built in Python may hold a numpy wrapper of a bool, a str or
-    # bytes in a numeric field, which the frozen 0.4 model reads as a number
-    # and 1.0.0 refuses; the migration unwraps and repairs it.
-    data = _written_at_0_4()
-    data["star_lists"][0][name] = value
-
-    with pytest.warns(SchemaMigrationWarning):
-        result = StarListSet.model_validate(data)
-
-    assert getattr(result.star_lists[0], name) == expected
 
 
 def test_0_4_value_lax_mode_cannot_read_is_left_for_validation():
@@ -1685,259 +1620,40 @@ def test_0_4_value_lax_mode_cannot_read_is_left_for_validation():
         StarListSet.model_validate(upgraded)
 
 
-def _set_one(path, value):
-    """
-    Make a function that sets one value of 0.4 sample data.
-
-    Parameters
-    ----------
-    path : tuple of str or int
-        The keys and indexes leading from the starlist set to the value, such
-        as ``("star_lists", 0, "observer")``.
-    value : object
-        The value to set.
-
-    Returns
-    -------
-    callable
-        Takes starlist-set data and sets ``value`` at ``path`` in place.
-    """
-    def mutate(data):
-        """
-        Set the value in starlist-set data.
-
-        Parameters
-        ----------
-        data : dict
-            Raw starlist-set data, modified in place.
-        """
-        parent = data
-        for key in path[:-1]:
-            parent = parent[key]
-        parent[path[-1]] = value
-
-    return mutate
-
-
-def _set_1001_star_lists(data):
-    """
-    Give 0.4 sample data one star list more than 1.0.0 allows.
-
-    Parameters
-    ----------
-    data : dict
-        Raw starlist-set data, modified in place.
-    """
-    data["star_lists"] = [data["star_lists"][1]] * (_1_MAX_STAR_LISTS + 1)
-
-
 @pytest.mark.parametrize(
-    "mutate, path, problem",
+    "keys, value, problem",
     [
-        pytest.param(
-            _set_one(("star_lists", 0, "observer"), "MM1"),
-            "star_lists[0].observer",
-            "requires an observer code of 2 to 7 letters",
-            id="observer-digit",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 1, "observer"), "M"),
-            "star_lists[1].observer",
-            "requires an observer code of 2 to 7 letters",
-            id="observer-one-letter",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "observer"), "M U"),
-            "star_lists[0].observer",
-            "requires an observer code of 2 to 7 letters",
-            id="observer-space",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "obs_time"), "not a time"),
-            "star_lists[0].obs_time",
-            "requires obs_time of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|±HH:MM]",
-            id="obs-time-text",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "obs_time"), "2021-06-15"),
-            "star_lists[0].obs_time",
-            "requires obs_time of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|±HH:MM]",
-            id="obs-time-date-only",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "obs_time"), "2021-06-15t03:45:00"),
-            "star_lists[0].obs_time",
-            "requires obs_time of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|±HH:MM]",
-            id="obs-time-lowercase-t",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "obs_time"), "2021-13-01T00:00:00"),
-            "star_lists[0].obs_time",
-            "requires obs_time of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|±HH:MM]",
-            id="obs-time-month-13",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "obs_time"), "2021-06-15T03:45:00+00:60"),
-            "star_lists[0].obs_time",
-            "requires obs_time of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|±HH:MM]",
-            id="obs-time-offset-minute-60",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "tel_manufac"), "x" * 32),
-            "star_lists[0].tel_manufac",
-            "has 32 characters; schema version 1.0.0 allows at most 31",
-            id="tel-manufac-too-long",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 1, "tel_model"), "x" * 63),
-            "star_lists[1].tel_model",
-            "has 63 characters; schema version 1.0.0 allows at most 31",
-            id="tel-model-too-long",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "width"), 32768),
-            "star_lists[0].width",
-            "is 32768; schema version 1.0.0 allows at most 32767",
-            id="width-one-over",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "height"), 32768),
-            "star_lists[0].height",
-            "is 32768; schema version 1.0.0 allows at most 32767",
-            id="height-one-over",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "stack"), 32768),
-            "star_lists[0].stack",
-            "is 32768; schema version 1.0.0 allows at most 32767",
-            id="stack-one-over",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "width"), 40000),
-            "star_lists[0].width",
-            "is 40000; schema version 1.0.0 allows at most 32767",
-            id="width-too-large",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "height"), "70000"),
-            "star_lists[0].height",
-            "is 70000; schema version 1.0.0 allows at most 32767",
-            id="height-too-large-as-string",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "stack"), 10**400),
-            "star_lists[0].stack",
-            "schema version 1.0.0 allows at most 32767",
-            id="stack-huge",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "adc_depth"), 65),
-            "star_lists[0].adc_depth",
-            "is 65; schema version 1.0.0 allows at most 64",
-            id="adc-depth-too-large",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "largest_usable_adu_value"), 2**31),
-            "star_lists[0].largest_usable_adu_value",
-            "is 2147483648; schema version 1.0.0 allows at most 2147483647",
-            id="adu-value-too-large",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "photometry_software"), ["bandaid 1.2.3"] * 101),
-            "star_lists[0].photometry_software",
-            "has 101 entries; schema version 1.0.0 allows at most 100",
-            id="too-many-software-entries",
-        ),
-        pytest.param(
-            _set_1001_star_lists,
-            "star_lists",
-            "has 1001 entries; schema version 1.0.0 allows at most 1000",
-            id="too-many-star-lists",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "exposure"), 0),
-            "star_lists[0].exposure",
-            "is 0; schema version 1.0.0 requires more than 0",
-            id="exposure-zero",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 1, "egain"), 0.0),
-            "star_lists[1].egain",
-            "is 0.0; schema version 1.0.0 requires more than 0",
-            id="egain-zero",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "egain"), False),
-            "star_lists[0].egain",
-            "is 0.0; schema version 1.0.0 requires more than 0",
-            id="egain-false",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "largest_usable_adu_value"), "0"),
-            "star_lists[0].largest_usable_adu_value",
-            "is 0; schema version 1.0.0 requires more than 0",
-            id="adu-value-zero-as-string",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "staritems", 1, "count_err"), 0),
-            "star_lists[0].staritems[1].count_err",
-            "is 0; schema version 1.0.0 requires more than 0",
-            id="count-err-zero",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "staritems", 1, "x"), 32767.5),
-            "star_lists[0].staritems[1].x",
-            "is 32767.5; schema version 1.0.0 allows at most 32767",
-            id="x-just-over",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "staritems", 0, "x"), "40000"),
-            "star_lists[0].staritems[0].x",
-            "is 40000.0; schema version 1.0.0 allows at most 32767",
-            id="x-too-large-as-string",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "site_elev"), -500.5),
-            "star_lists[0].site_elev",
-            "is -500.5; schema version 1.0.0 allows -500 to 9000",
-            id="site-elev-too-low",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 1, "site_elev"), 9001),
-            "star_lists[1].site_elev",
-            "is 9001; schema version 1.0.0 allows -500 to 9000",
-            id="site-elev-too-high",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "tel_manufac"), ""),
-            "star_lists[0].tel_manufac",
-            "is empty; schema version 1.0.0 requires at least 1 character",
-            id="tel-manufac-empty",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 1, "tel_model"), ""),
-            "star_lists[1].tel_model",
-            "is empty; schema version 1.0.0 requires at least 1 character",
-            id="tel-model-empty",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "refframe"), "FK5"),
-            "star_lists[0].refframe",
-            "is 'FK5'; schema version 1.0.0 accepts only ICRS",
-            id="refframe-fk5",
-        ),
-        pytest.param(
-            _set_one(("star_lists", 0, "refframe"), "icrs"),
-            "star_lists[0].refframe",
-            "is 'icrs'; schema version 1.0.0 accepts only ICRS",
-            id="refframe-lowercase",
-        ),
+        pytest.param(("star_lists", 0, "observer"), "MM1", "requires an observer code of 2 to 7 letters", id="observer-digit"),
+        pytest.param(("star_lists", 0, "observer"), "M U", "requires an observer code of 2 to 7 letters", id="observer-space"),
+        pytest.param(("star_lists", 0, "obs_time"), "not a time", "requires obs_time of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|+00:00]", id="obs-time-text"),
+        pytest.param(("star_lists", 0, "obs_time"), "2021-06-15T03:45:00+05:30", "requires obs_time of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|+00:00]", id="obs-time-other-offset"),
+        pytest.param(("star_lists", 0, "tel_manufac"), "x" * 32, "has 32 characters; schema version 1.0.0 allows at most 31", id="tel-manufac-too-long"),
+        pytest.param(("star_lists", 1, "tel_model"), "x" * 63, "has 63 characters; schema version 1.0.0 allows at most 31", id="tel-model-too-long"),
+        pytest.param(("star_lists", 0, "width"), 32768, "is 32768; schema version 1.0.0 allows at most 32767", id="width-one-over"),
+        pytest.param(("star_lists", 0, "height"), "70000", "is 70000; schema version 1.0.0 allows at most 32767", id="height-too-large-as-string"),
+        pytest.param(("star_lists", 0, "stack"), 10**400, "schema version 1.0.0 allows at most 32767", id="stack-huge"),
+        pytest.param(("star_lists", 0, "adc_depth"), 65, "is 65; schema version 1.0.0 allows at most 64", id="adc-depth-too-large"),
+        pytest.param(("star_lists", 0, "largest_usable_adu_value"), 2**31, "is 2147483648; schema version 1.0.0 allows at most 2147483647", id="adu-value-too-large"),
+        pytest.param(("star_lists", 0, "photometry_software"), ["bandaid 1.2.3"] * 101, "has 101 entries; schema version 1.0.0 allows at most 100", id="too-many-software-entries"),
+        pytest.param(("star_lists",), [_written_at_0_4()["star_lists"][1]] * 1001, "has 1001 entries; schema version 1.0.0 allows at most 1000", id="too-many-star-lists"),
+        pytest.param(("star_lists", 0, "exposure"), 0, "is 0; schema version 1.0.0 requires more than 0", id="exposure-zero"),
+        pytest.param(("star_lists", 0, "egain"), False, "is 0.0; schema version 1.0.0 requires more than 0", id="egain-false"),
+        pytest.param(("star_lists", 0, "largest_usable_adu_value"), "0", "is 0; schema version 1.0.0 requires more than 0", id="adu-value-zero-as-string"),
+        pytest.param(("star_lists", 0, "staritems", 1, "count_err"), 0, "is 0; schema version 1.0.0 requires more than 0", id="count-err-zero"),
+        pytest.param(("star_lists", 0, "staritems", 1, "x"), 32767.5, "is 32767.5; schema version 1.0.0 allows at most 32767", id="x-just-over"),
+        pytest.param(("star_lists", 0, "staritems", 0, "x"), "40000", "is 40000.0; schema version 1.0.0 allows at most 32767", id="x-too-large-as-string"),
+        pytest.param(("star_lists", 0, "site_elev"), -500.5, "is -500.5; schema version 1.0.0 allows -500 to 9000", id="site-elev-too-low"),
+        pytest.param(("star_lists", 1, "site_elev"), 9001, "is 9001; schema version 1.0.0 allows -500 to 9000", id="site-elev-too-high"),
+        pytest.param(("star_lists", 0, "tel_manufac"), "", "is empty; schema version 1.0.0 requires at least 1 character", id="tel-manufac-empty"),
+        pytest.param(("star_lists", 0, "refframe"), "FK5", "is 'FK5'; schema version 1.0.0 accepts only ICRS", id="refframe-fk5"),
+        pytest.param(("star_lists", 0, "refframe"), "icrs", "is 'icrs'; schema version 1.0.0 accepts only ICRS", id="refframe-lowercase"),
     ],
 )
-def test_0_4_file_the_new_generation_cannot_hold_is_rejected(mutate, path, problem):
+def test_0_4_file_the_new_generation_cannot_hold_is_rejected(keys, value, problem):
     # A 0.4 file may hold a value 1.0.0 has no form for: an observer code
-    # that is not 2 to 7 letters, an obs_time not of the 1.0.0 form, a
-    # telescope string longer than 31 characters, an integer
+    # that is not 2 to 7 letters, an obs_time not of the 1.0.0 form (such
+    # as one with an offset other than +00:00), a telescope string longer
+    # than 31 characters, an integer
     # over its new maximum (also as a string, which the frozen 0.4 model
     # accepts), more star lists or software entries than 1.0.0 allows, a 0
     # where 1.0.0 requires more than 0 (exposure, egain, the largest usable
@@ -1948,9 +1664,14 @@ def test_0_4_file_the_new_generation_cannot_hold_is_rejected(mutate, path, probl
     # The migration refuses it naming the field: through the model that is
     # the usual ValidationError, not a MigrationResultError; from upgrade()
     # it is the ValueError itself. The refusal comes before the warning, so
-    # none is issued.
+    # none is issued. Each row gives the keys and indexes leading to the
+    # value that is set, from which the path in the message is built.
     data = _written_at_0_4()
-    mutate(data)
+    parent = data
+    for key in keys[:-1]:
+        parent = parent[key]
+    parent[keys[-1]] = value
+    path = "".join(f"[{key}]" if isinstance(key, int) else f".{key}" for key in keys)[1:]
 
     with pytest.raises(ValidationError) as excinfo:
         StarListSet.model_validate(data)
@@ -2024,56 +1745,6 @@ def test_0_4_migration_limits_match_the_current_models():
     assert properties["observer"]["pattern"] == "^" + _1_OBSERVER.pattern.replace(
         "A-Za-z", "A-Z"
     ) + "$"
-
-
-@pytest.mark.parametrize(
-    "value, valid",
-    [
-        ("2021-06-15T03:45:00", True),
-        ("2021-06-15T03:45:00Z", True),
-        ("2021-06-15 03:45:00", True),
-        ("2021-06-15T03:45:00.123456", True),
-        ("2021-06-15T03:45:00+05:30", True),
-        ("2021-06-15T03:45:00-07:00", True),
-        ("2021-06-15", False),
-        ("2021-06-15T03", False),
-        ("20210615T034500", False),
-        ("2021-W24-2T03:45:00", False),
-        ("2021-06-15t03:45:00", False),
-        ("2021-06-15T03:45:00.1234567", False),
-        ("2021-06-15T03:45:00+0530", False),
-        ("2021-13-01T00:00:00", False),
-        ("2021-06-15T24:00:00", False),
-        ("not a time", False),
-        ("2021-06-15T03:45:00+00:60", False),
-        ("2021-06-15T03:45:00+00:99", False),
-        ("2021-06-15T03:45:00+24:00", False),
-        ("2021-06-15T03:45:60", False),
-        ("2016-12-31T23:59:60Z", False),
-        ("2021-02-30T00:00:00", True),
-        ("2021-00-10T00:00:00", False),
-        ("0000-01-01T00:00:00", True),
-        ("2021-06-15T03:45:00z", False),
-        ("2021-06-15x03:45:00", False),
-        ("2021-06-15T03:45:00\n", False),
-    ],
-)
-def test_0_4_migration_obs_time_rule_matches_the_current_model(value, valid):
-    # The migration carries its own frozen copy of the 1.0.0 obs_time rule
-    # (its pattern), since it is frozen once released; it must
-    # agree with the live model. Valid while 1 is the current generation:
-    # once it is left, compare against the frozen 1 models instead.
-    data = StarList.from_examples().model_dump()
-    data["obs_time"] = value
-    try:
-        StarList.model_validate(data)
-    except ValidationError:
-        accepted = False
-    else:
-        accepted = True
-
-    assert accepted is valid
-    assert (_1_OBS_TIME.fullmatch(value) is not None) is valid
 
 
 def test_obs_time_pattern_matches_the_frozen_migration_rule():

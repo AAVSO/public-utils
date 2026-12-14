@@ -269,14 +269,15 @@ _NUMBER_ONLY = BeforeValidator(_reject_bool_and_str)
 
 # The form of obs_time, enforced by the model and stated in the JSON schema
 # alike: a date, an uppercase T or a space, a time with an optional fraction
-# of up to 6 digits, and an optional uppercase Z or +HH:MM/-HH:MM offset.
+# of up to 6 digits, and an optional uppercase Z or +00:00. No other offset
+# is allowed, so the time is always UTC.
 # [0-9] rather than \d, which some regex engines read as any Unicode digit.
 # The pattern is the whole rule: it matches February 30 and year 0000, and
 # the models add no rule to the JSON schema's.
 _OBS_TIME_PATTERN = (
     r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
     r"[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
-    r"(\.[0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])?$"
+    r"(\.[0-9]{1,6})?(Z|\+00:00)?$"
 )
 
 
@@ -441,10 +442,10 @@ class StarList(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
             description=(
                 "UTC time at start of observation as an ISO 8601 date and "
                 "time, `YYYY-MM-DDTHH:MM:SS` with an optional fraction of up "
-                "to 6 digits and "
-                "optional `Z` or `±HH:MM` offset (a space may replace the "
-                "`T`); without an offset the time is UTC, such as "
-                "2021-06-15T03:45:00 or 2021-06-15T03:45:00Z. The pattern "
+                "to 6 digits and an optional `Z` or `+00:00` (a space may "
+                "replace the `T`), such as 2021-06-15T03:45:00 or "
+                "2021-06-15T03:45:00Z. No other offset is allowed: the time "
+                "is UTC with or without the `Z` or `+00:00`. The pattern "
                 "checks the form only: it also matches a date that does "
                 "not exist, such as February 30, and year 0000, which some "
                 "date libraries cannot read, so software that reads the "
@@ -1390,7 +1391,7 @@ _1_REPAIRED_DTYPE_KINDS = "bUSV"
 _1_OBS_TIME = re.compile(
     r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
     r"[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
-    r"(\.[0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])?"
+    r"(\.[0-9]{1,6})?(Z|\+00:00)?"
 )
 
 
@@ -1568,14 +1569,8 @@ def _star_list_1(star_list, path):
     Raises
     ------
     ValueError
-        If the observer code is not 2 to 7 letters, ``obs_time`` is not of
-        the 1.0.0 form, ``tel_manufac`` or ``tel_model`` is longer
-        than 31 characters or empty, an integer field is over its 1.0.0
-        maximum, ``photometry_software`` has more than 100 entries,
-        ``exposure``, ``egain``, ``largest_usable_adu_value`` or a star
-        item's ``count_err`` is not greater than 0, a star item's ``x`` or
-        ``y`` is over 32767, ``site_elev`` is outside -500 to 9000, or
-        ``refframe`` is not ``ICRS``.
+        If the observer code is not 2 to 7 letters, or the star list or one
+        of its star items holds any other value the 1.0.0 rules forbid.
     """
     star_list = _keep_defined(star_list, _aavso_starlist_v0_4.StarList)
     if not isinstance(star_list, dict):
@@ -1595,7 +1590,7 @@ def _star_list_1(star_list, path):
         raise ValueError(
             f"{path}.obs_time is {obs_time!r}; "
             + _1_CANNOT_UPGRADE.format(
-                rule="requires obs_time of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|±HH:MM]"
+                rule="requires obs_time of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|+00:00]"
             )
         )
     for name, limit in _1_MAX_STRING_LENGTHS.items():
