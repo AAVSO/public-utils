@@ -285,11 +285,7 @@ class StarItem(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
             title="X-coordinate",
             description=(
                 "X-coordinate of the star center (in pixel coordinates), "
-                "with 0 at the center of the first pixel. The star must lie "
-                "within the image and `x` may not be negative, so `x` is "
-                "from 0 to the star list's `width` minus 0.5; the schema "
-                "itself can only check that it is from 0 to 32767, the "
-                "largest `width` allowed"
+                "with 0 at the center of the first pixel."
             ),
             json_schema_extra=dict(unit="pixel"),
             examples=[1206.78]
@@ -304,11 +300,7 @@ class StarItem(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
             title="Y-coordinate",
             description=(
                 "Y-coordinate of the star center (in pixel coordinates), "
-                "with 0 at the center of the first pixel. The star must lie "
-                "within the image and `y` may not be negative, so `y` is "
-                "from 0 to the star list's `height` minus 0.5; the schema "
-                "itself can only check that it is from 0 to 32767, the "
-                "largest `height` allowed"
+                "with 0 at the center of the first pixel."
             ),
             json_schema_extra=dict(unit="pixel"),
             examples=[620.10]
@@ -350,7 +342,7 @@ class StarItem(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
         Field(
             ge=0,
             title="Star Count",
-            description="Total integrated counts of the star, background-subtracted",
+            description="Total integrated counts of the star, background-subtracted.",
             json_schema_extra=dict(unit="adu"),
             examples=[156700.4]
         ),
@@ -363,7 +355,7 @@ class StarItem(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
             title="Count Error",
             description=(
                 "Error in the total integrated counts of the star, "
-                "greater than 0"
+                "greater than 0."
             ),
             json_schema_extra=dict(unit="adu"),
             examples=[15300.1]
@@ -374,7 +366,7 @@ class StarItem(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
         float,
         Field(
             title="Background counts",
-            description="Background count level per pixel in the vicinity of the star",
+            description="Background count level per pixel in the vicinity of the star.",
             json_schema_extra=dict(unit="adu"),
             examples=[1209.45]
         ),
@@ -402,9 +394,8 @@ class StarItem(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
             gt=0,
             title="Star FWHM",
             description=(
-                "Full width at half maximum of this star's image, as opposed "
-                "to the typical value for the whole image in the star list's "
-                "`fwhm`. None if not available."
+                "Full width at half maximum of this star's image. "
+                "None if not available."
             ),
             json_schema_extra=dict(unit="pixel"),
             examples=[3.4]
@@ -434,12 +425,9 @@ class StarList(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
                 "time, `YYYY-MM-DDTHH:MM:SS` with an optional fraction of up "
                 "to 6 digits and an optional `Z` or `+00:00` (a space may "
                 "replace the `T`), such as 2021-06-15T03:45:00 or "
-                "2021-06-15T03:45:00Z. No other offset is allowed: the time "
-                "is UTC with or without the `Z` or `+00:00`. The pattern "
+                "2021-06-15T03:45:00Z. No other offset is allowed. The pattern "
                 "checks the form only: it also matches a date that does "
-                "not exist, such as February 30, and year 0000, which some "
-                "date libraries cannot read, so software that reads the "
-                "file must check the date itself"
+                "not exist, such as February 30."
             ),
             examples=["2021-06-15T03:45:00"]
         ),
@@ -645,15 +633,7 @@ class StarList(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
                 "Bias (offset) level of this frame in adu: the value "
                 "`bkgd_count` would hold with no photon arrivals and no dark "
                 "current, in the pixel values the counts in this star list "
-                "were measured from. For a frame the vendor has "
-                "dark-subtracted and then offset to keep pixel values "
-                "positive, this is that fixed offset. For a raw frame with no "
-                "dark, flat or bias correction, it is the mean level of a "
-                "bias frame. It is 0 if the bias or offset has already been "
-                "subtracted from the pixel values. For a star list measured on "
-                "a stacked image it is the level in that image: the sum of the "
-                "per-frame offsets for a summed stack, the per-frame offset "
-                "for a mean or median stack. None if not available."
+                "were measured from. None if not available."
             ),
             json_schema_extra=dict(unit="adu"),
             examples=[1000.0]
@@ -694,9 +674,7 @@ class StarList(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
             title="Photometry Software",
             description=(
                 "Software used to produce this photometry, one entry per "
-                "package, each written as `<name> <version>`. Files upgraded "
-                "from a schema version before 0.3.0 carry `[\"unknown\"]`; "
-                "at most 100 entries, a sanity ceiling."
+                "package, each written as `<name> <version>`."
             ),
             json_schema_extra=dict(unit="none"),
             examples=[["bandaid 1.2.3", "browser-photometry 4.5.6"]]
@@ -708,8 +686,7 @@ class StarList(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin):
             title="Absolute Focus Position",
             description=(
                 "Absolute focus position of the telescope, in the focuser's "
-                "native units (typically motor steps), comparable only between "
-                "images from the same telescope model. None if not available."
+                "native units. None if not available."
             ),
             json_schema_extra=dict(unit="none"),
             examples=[1823.0]
@@ -1524,7 +1501,7 @@ class StarListSet(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin
             fail_fast=True,
             max_length=1000,
             title="Star List Set",
-            description="List of star lists; at most 1000, a sanity ceiling.",
+            description="List of star lists; at most 1000.",
             json_schema_extra=dict(unit="none"),
             examples=[[]]
         )
