@@ -3,47 +3,22 @@ import os
 import shutil
 import subprocess
 import warnings
-from pathlib import Path
 
 import pytest
+from _helpers import OLDER_VERSION, OlderStarListSet, older_data
 from pydantic import ValidationError
 
 from aavso_starlist_schema import (
-    _MIGRATIONS,
     SCHEMA_VERSION,
     NewerSchemaVersionError,
     SchemaMigrationWarning,
     StarList,
     StarListSet,
     UnsupportedSchemaVersionError,
-    _generation,
     _report_validation,
     cli,
     validate_file,
 )
-
-# One directory per migration step, named <old generation>_to_<new generation>,
-# holding a before.json / after.json pair; before.json is a real file of the
-# older generation.
-MIGRATION_DATA = Path(__file__).parent / "data" / "migrations"
-
-
-def _older_file(generation):
-    """
-    Locate the sample file written against an older generation.
-
-    Parameters
-    ----------
-    generation : str
-        A generation with a migration, a key of ``_MIGRATIONS``.
-
-    Returns
-    -------
-    pathlib.Path
-        ``tests/data/migrations/<generation>_to_<target>/before.json``.
-    """
-    target_generation = _generation(_MIGRATIONS[generation].target)
-    return MIGRATION_DATA / f"{generation}_to_{target_generation}" / "before.json"
 
 
 def _write(directory, name, data):
@@ -106,6 +81,17 @@ def not_json_file(tmp_path):
 
 
 @pytest.fixture
+def older_file(tmp_path, older_generation):  # noqa: ARG001 -- requested for its registration
+    """
+    A file of an older generation that has a migration.
+
+    The package has no such generation of its own, so this is a file of the
+    made-up one in ``_helpers.py``, which ``older_generation`` registers.
+    """
+    return _write(tmp_path, "older.json", older_data())
+
+
+@pytest.fixture
 def older_release_of_current_generation():
     """
     An older released version of ``SCHEMA_VERSION``'s generation.
@@ -146,34 +132,28 @@ def test_validate_file_returns_a_current_model(current_file):
     assert from_path == StarListSet.model_validate_json(current_file.read_text())
 
 
-@pytest.mark.parametrize("generation", _MIGRATIONS)
-def test_validate_file_upgrades_an_older_file_with_a_warning(generation):
+def test_validate_file_upgrades_an_older_file_with_a_warning(older_file):
     # By default a file of an older generation is upgraded, as StarListSet
     # does it, with the usual warning.
-    path = _older_file(generation)
     with pytest.warns(SchemaMigrationWarning):
-        result = validate_file(path)
+        result = validate_file(older_file)
 
     assert isinstance(result, StarListSet)
     assert result.schema_version == SCHEMA_VERSION
     with pytest.warns(SchemaMigrationWarning):
-        assert result == StarListSet.model_validate_json(path.read_text())
+        assert result == StarListSet.model_validate_json(older_file.read_text())
 
 
-@pytest.mark.parametrize("generation", _MIGRATIONS)
-def test_validate_file_as_written_returns_the_frozen_model(generation):
+def test_validate_file_as_written_returns_the_frozen_model(older_file):
     # With as_written the file is checked against its own generation's frozen
     # model and not upgraded, so nothing warns and the file's own version is
     # kept.
-    path = _older_file(generation)
-    stated = json.loads(path.read_text())["schema_version"]
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        result = validate_file(path, as_written=True)
+        result = validate_file(older_file, as_written=True)
 
-    assert isinstance(result, _MIGRATIONS[generation].model)
-    assert not isinstance(result, StarListSet)
-    assert result.schema_version == stated
+    assert type(result) is OlderStarListSet
+    assert result.schema_version == OLDER_VERSION
 
 
 def test_validate_file_as_written_on_a_current_file(current_file):
@@ -249,6 +229,33 @@ def test_version_errors_propagate_unwrapped(tmp_path, next_generation_version):
             validate_file(unsupported, as_written=as_written)
 
 
+@pytest.mark.parametrize("version", ["0.4.1", "0.1.dev66+g6f57c4d02"])
+def test_file_from_before_1_0_0_is_refused_in_both_modes(tmp_path, version):
+    # A file written before 1.0.0 is not read, upgraded or not: both modes
+    # refuse it, naming the last commit that read such files.
+    data = _current_data()
+    data["schema_version"] = version
+    path = _write(tmp_path, "before_1.json", data)
+
+    for as_written in (False, True):
+        with pytest.raises(UnsupportedSchemaVersionError, match="78179ca"):
+            validate_file(path, as_written=as_written)
+
+
+def test_file_without_a_schema_version_is_invalid_in_both_modes(tmp_path):
+    # A file with no schema_version is not taken for an old file: both modes
+    # report the missing field like any other.
+    data = _current_data()
+    del data["schema_version"]
+    path = _write(tmp_path, "no_version.json", data)
+
+    for as_written in (False, True):
+        with pytest.raises(ValidationError) as info:
+            validate_file(path, as_written=as_written)
+        assert info.value.errors()[0]["type"] == "missing"
+        assert info.value.errors()[0]["loc"] == ("schema_version",)
+
+
 def test_validate_command_reports_a_valid_file(current_file, capsys):
     # The validate command prints one line to stdout, nothing to stderr,
     # and writes no file.
@@ -283,32 +290,26 @@ def test_validate_command_invalid_file_exits_1(invalid_file, capsys):
     assert "observer" in captured.err
 
 
-@pytest.mark.parametrize("generation", _MIGRATIONS)
-def test_validate_command_reports_an_upgrade(generation, capsys):
+def test_validate_command_reports_an_upgrade(older_file, capsys):
     # An older file is valid, upgraded, and the migration warning is printed
     # rather than issued (pytest would turn it into an error).
-    path = _older_file(generation)
-    stated = json.loads(path.read_text())["schema_version"]
-    _report_validation(str(path))
+    _report_validation(str(older_file))
 
     captured = capsys.readouterr()
     lines = captured.out.splitlines()
-    assert lines[0] == f"{path}: valid (schema version {SCHEMA_VERSION})"
+    assert lines[0] == f"{older_file}: valid (schema version {SCHEMA_VERSION})"
     assert len(lines) == 2
-    assert f"schema_version was {stated!r}; upgraded to {SCHEMA_VERSION!r}" in lines[1]
+    assert f"schema_version was {OLDER_VERSION!r}; upgraded to {SCHEMA_VERSION!r}" in lines[1]
     assert captured.err == ""
 
 
-@pytest.mark.parametrize("generation", _MIGRATIONS)
-def test_validate_command_as_written_reports_the_files_own_version(generation, capsys):
+def test_validate_command_as_written_reports_the_files_own_version(older_file, capsys):
     # With as_written an older file reports the version it states, and there
     # is no upgrade to mention.
-    path = _older_file(generation)
-    stated = json.loads(path.read_text())["schema_version"]
-    _report_validation(str(path), as_written=True)
+    _report_validation(str(older_file), as_written=True)
 
     captured = capsys.readouterr()
-    assert captured.out == f"{path}: valid (schema version {stated})\n"
+    assert captured.out == f"{older_file}: valid (schema version {OLDER_VERSION})\n"
     assert captured.err == ""
 
 
@@ -420,9 +421,14 @@ def test_validate_command_not_utf8_exits_1(tmp_path, capsys):
     [
         ("banana", "unsupported schema version"),
         ("9999.0.0", "newer schema version"),
+        # Written before 1.0.0: refused, not upgraded.
+        ("0.4.1", "unsupported schema version"),
+        ("0.1.dev66+g6f57c4d02", "unsupported schema version"),
     ],
 )
 def test_validate_command_version_errors_exit_1(tmp_path, capsys, version, expected):
+    # A version problem is reported on stderr, naming the version, with exit
+    # status 1.
     path = _write(tmp_path, "versioned.json", {"schema_version": version, "star_lists": []})
     with pytest.raises(SystemExit) as info:
         _report_validation(str(path))
@@ -433,12 +439,12 @@ def test_validate_command_version_errors_exit_1(tmp_path, capsys, version, expec
     assert repr(version) in captured.err
 
 
-def test_cli_validates_a_file(mocker, capsys):
+def test_cli_validates_a_file(older_file, mocker, capsys):
     # The console-script entry point parses the validate command and
     # --as-written. The positional file name comes first: Fire binds a value
     # following a bool flag to that flag.
-    path = _older_file(next(iter(_MIGRATIONS)))
-    stated = json.loads(path.read_text())["schema_version"]
+    path = older_file
+    stated = OLDER_VERSION
 
     mocker.patch("sys.argv", ["aavso-starlist-schema", "validate", str(path)])
     cli()

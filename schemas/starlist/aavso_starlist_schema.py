@@ -7,9 +7,7 @@ point.
 """
 
 import copy
-import decimal
 import json
-import math
 import re
 import sys
 import warnings
@@ -26,7 +24,6 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
-    TypeAdapter,
     ValidationError,
     model_validator,
 )
@@ -36,11 +33,6 @@ from pydantic_core import (
     PydanticSerializationError,
     to_jsonable_python,
 )
-
-import _aavso_starlist_legacy  # frozen models of the legacy generation
-import _aavso_starlist_v0_2  # frozen models of the 0.2 generation
-import _aavso_starlist_v0_3  # frozen models of the 0.3 generation
-import _aavso_starlist_v0_4  # frozen models of the 0.4 generation
 
 try:
     from _aavso_version import __version__  # top-level sibling, written by hatch-vcs
@@ -53,13 +45,11 @@ except ImportError:  # pragma: no cover - source tree without the generated file
 # fails if the generated schema changes without bumping this constant.
 SCHEMA_VERSION = "1.0.0"
 
-# Every released schema version from 0.2.0 on, oldest first; add each new
+# Every released schema version from 1.0.0 on, oldest first; add each new
 # SCHEMA_VERSION here. Listed in the code, rather than read from the archive
 # folders, so the versions this reader accepts never depend on the filesystem.
 # The archive test fails if this differs from the archived versions.
-_RELEASED_VERSIONS = (
-    "0.2.0", "0.2.1", "0.3.0", "0.3.1", "0.3.2", "0.4.0", "0.4.1", "1.0.0",
-)
+_RELEASED_VERSIONS = ("1.0.0",)
 
 __all__ = [
     "AAVSOFilters",
@@ -878,7 +868,7 @@ class NewerSchemaVersionError(SchemaVersionError):
 
 
 class UnsupportedSchemaVersionError(SchemaVersionError):
-    """The schema version is null, unparseable or never released, or has no migration path."""
+    """The schema version is missing, null, unparseable, before 1.0.0 or never released, or has no migration path."""
 
 
 class MigrationResultError(SchemaVersionError):
@@ -900,9 +890,19 @@ class SchemaMigrationWarning(UserWarning):
 # No leading zeros, so each version has exactly one spelling.
 _STRICT_SEMVER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 
-# Pre-versioning files carry the hatch-vcs package version, e.g.
-# 0.1.dev66+g6f57c4d02 or 0.0.1.dev451+gde1568f (possibly with a .dYYYYMMDD suffix).
-_LEGACY_PACKAGE_VERSION = re.compile(r"0\.[01](\.\d+)?\.dev\d+(\+.*)?")
+# Files written before the schema had versions carry the hatch-vcs package
+# version, e.g. 0.1.dev66+g6f57c4d02 or 0.0.1.dev451+gde1568f (possibly with a
+# .dYYYYMMDD suffix). Recognized only to refuse them with the same message as
+# any other version before 1.0.0.
+_PACKAGE_VERSION_BEFORE_1 = re.compile(r"0\.[01](\.\d+)?\.dev\d+(\+.*)?")
+
+# Said for every version before 1.0.0. The README gives the install line for
+# that commit.
+_BEFORE_1 = (
+    "File has schema_version {version!r}; this package reads schema 1.0.0 and "
+    "later only. Versions before 1.0.0 were last read at commit 78179ca of "
+    "AAVSO/public-utils; see the README."
+)
 
 
 def _parse_semver(version):
@@ -918,8 +918,7 @@ def _parse_semver(version):
     -------
     tuple of int or None
         ``(major, minor, patch)``, or ``None`` if ``version`` has extra
-        components, such as the package version ``0.1.dev66+g6f57c4d02``. The
-        caller decides whether ``None`` means legacy or unsupported.
+        components, such as the package version ``0.1.dev66+g6f57c4d02``.
     """
     match = _STRICT_SEMVER.fullmatch(version)
     return tuple(int(part) for part in match.groups()) if match else None
@@ -930,13 +929,12 @@ def _generation(version):
     Determine the generation a schema version belongs to.
 
     A generation is a set of versions that need no migration between them:
-    ``"0.y"`` for ``0.y.z``, ``"x"`` for ``x.y.z`` with ``x >= 1``, and
-    ``"legacy"`` for everything before 0.2.0, including a missing version.
+    ``"x"`` for ``x.y.z`` with ``x >= 1``, and ``"0.y"`` for ``0.y.z``.
 
     Parameters
     ----------
-    version : str or None
-        The ``schema_version`` value from a file; ``None`` if absent.
+    version : object
+        The ``schema_version`` value from a file.
 
     Returns
     -------
@@ -946,25 +944,22 @@ def _generation(version):
     Raises
     ------
     UnsupportedSchemaVersionError
-        If ``version`` is not a string, or is a string that is neither
-        ``X.Y.Z`` nor a pre-versioning package version such as
-        ``0.1.dev66+g6f57c4d02``.
+        If ``version`` is not a string, or is a string that is not ``X.Y.Z``.
+        A package version such as ``0.1.dev66+g6f57c4d02``, which files
+        carried before the schema had versions, is refused as a version
+        before 1.0.0.
     """
-    if version is None:
-        return "legacy"
     if not isinstance(version, str):
         raise UnsupportedSchemaVersionError(
             f"schema_version must be a string, got {type(version).__name__}: {version!r}"
         )
     parsed = _parse_semver(version)
     if parsed is None:
-        if _LEGACY_PACKAGE_VERSION.fullmatch(version):
-            return "legacy"
+        if _PACKAGE_VERSION_BEFORE_1.fullmatch(version):
+            raise UnsupportedSchemaVersionError(_BEFORE_1.format(version=version))
         raise UnsupportedSchemaVersionError(
             f"Cannot interpret schema_version {version!r}; expected X.Y.Z"
         )
-    if parsed < (0, 2, 0):
-        return "legacy"
     if parsed[0] == 0:
         return f"0.{parsed[1]}"
     return str(parsed[0])
@@ -978,7 +973,7 @@ class _Migration(NamedTuple):
     input, so it may modify its argument in place and return it, or return a
     new dict. It need not set ``schema_version``: `upgrade` stamps the target
     version on the result. The first migration sees the version the file
-    states (or none), each later one the target of the step before. Nothing
+    states, each later one the target of the step before. Nothing
     is validated between migrations. A migration raises `ValueError`, naming
     the field, for data the target generation cannot hold; through
     `StarListSet` pydantic reports that as a ``ValidationError``, so it reads
@@ -1022,691 +1017,12 @@ class _Migration(NamedTuple):
     summary: str
 
 
-def _migrate_legacy_to_0_2(data):
-    """
-    Migrate a pre-versioning (legacy) starlist set to schema version 0.2.0.
-
-    Parameters
-    ----------
-    data : dict
-        Raw starlist-set data from a legacy file.
-
-    Returns
-    -------
-    dict
-        ``data`` unchanged. The only difference at 0.2.0 is that
-        ``schema_version`` became required, and `upgrade` stamps the target
-        version. The legacy version string is deliberately not interpreted.
-    """
-    return data
-
-
-def _with_photometry_software(star_list):
-    """
-    Give one star list from a 0.2 file the 0.3.0 ``photometry_software`` field.
-
-    Parameters
-    ----------
-    star_list : object
-        One entry of ``star_lists``. Reached through the model it is always a
-        dict of plain data (see `_Migration`); from `upgrade` called directly
-        it may also be another mapping or a model instance, which are
-        converted to a dict, or anything else.
-
-    Returns
-    -------
-    dict or object
-        A dict of the star list's fields with ``photometry_software`` set to
-        ``["unknown"]``. The 0.2 schema does not define the key, so a value
-        already there was never validated and is replaced: a file valid for
-        0.2 is then always valid after migration. Anything that is neither a
-        mapping nor a model is returned unchanged, for validation to reject.
-    """
-    if isinstance(star_list, BaseModel):
-        star_list = star_list.model_dump()
-    if not isinstance(star_list, Mapping):
-        return star_list
-    return {**star_list, "photometry_software": ["unknown"]}
-
-
-def _migrate_0_2_to_0_3(data):
-    """
-    Migrate a 0.2 starlist set to schema version 0.3.0.
-
-    Parameters
-    ----------
-    data : dict
-        Raw starlist-set data from a 0.2 file. `upgrade` passes a copy, so it
-        is modified in place.
-
-    Returns
-    -------
-    dict
-        ``data`` with ``photometry_software``, which became required in
-        0.3.0, set to ``["unknown"]`` on every star list, and ``star_lists``
-        a list. A tuple of star lists, which only `upgrade`
-        called directly can pass, is handled too.
-    """
-    star_lists = data.get("star_lists")
-    if isinstance(star_lists, (list, tuple)):
-        data["star_lists"] = [
-            _with_photometry_software(star_list) for star_list in star_lists
-        ]
-    return data
-
-
-# What schema version 0.4.0 forbids that 0.3 allowed, as literals: this migration
-# is frozen once released, so it must not read these from the live models.
-_0_3_STAR_LIST_FLOATS = (
-    "site_lat", "site_lon", "site_elev", "exposure", "egain", "bias", "fwhm", "absolute_focus",
-)
-_0_3_STAR_ITEM_FLOATS = (
-    "x", "y", "ra", "dec", "tot_count", "count_err", "bkgd_count", "peak_count", "fwhm",
-)
-_0_4_CANNOT_UPGRADE = "schema version 0.4.0 {rule}, so this file cannot be upgraded to it"
-_0_4_MAX_STRING_LENGTHS = {
-    "obs_time": 63, "observer": 7, "block_filter": 31, "tel_manufac": 63, "tel_model": 63,
-    "tel_firmware": 31, "refframe": 15,
-}
-_0_4_MAX_PHOTOMETRY_SOFTWARE_ENTRY = 63
-_0_4_MAX_STARITEMS = 100_000
-
-
-def _as_number(value):
-    """
-    Read a value the way the frozen 0.3 and 0.4 models read a number.
-
-    Parameters
-    ----------
-    value : object
-        A value from a 0.3 or 0.4 file, under a key of a numeric field.
-
-    Returns
-    -------
-    float or None
-        ``float(value)`` for anything ``float`` accepts: an int, a float, a
-        bool, a numeric string (including ``"inf"``, ``"Infinity"`` and
-        ``"nan"``, which the frozen 0.3 models accept) and numeric types such
-        as numpy scalars or ``fractions.Fraction``, which only data built in
-        Python can hold. An int too large for a float becomes infinity of its
-        sign. None for anything else, such as a string that is not a number.
-    """
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-    except OverflowError:
-        return math.inf if value > 0 else -math.inf
-
-
-def _keep_defined(record, model):
-    """
-    Keep only the keys of a record that a frozen 0.3 or 0.4 model defines.
-
-    Parameters
-    ----------
-    record : object
-        A starlist set, star list or star item. Reached through the model it
-        is always a dict of plain data (see `_Migration`); from `upgrade`
-        called directly it may also be another mapping or a model instance,
-        which are converted to a dict, or anything else.
-    model : type
-        The frozen model of ``record``: ``StarListSet``, ``StarList`` or
-        ``StarItem`` of `_aavso_starlist_v0_3` or `_aavso_starlist_v0_4`.
-
-    Returns
-    -------
-    dict or object
-        A new dict of the keys of ``record`` that are fields of ``model``, in
-        their original order. The 0.3 models ignored any other key, so
-        dropping it loses nothing a 0.3 file meant; the 0.4 models forbid
-        any other key, so a 0.4 file holds none. Anything that is neither
-        a mapping nor a model is returned unchanged, for validation to
-        reject.
-    """
-    if isinstance(record, BaseModel):
-        record = record.model_dump()
-    if not isinstance(record, Mapping):
-        return record
-    return {key: value for key, value in record.items() if key in model.model_fields}
-
-
-def _refuse_non_finite(record, float_fields, path):
-    """
-    Refuse a record with an infinite or NaN float, which 0.4.0 cannot hold.
-
-    Parameters
-    ----------
-    record : dict
-        A star list or star item from a 0.3 file.
-    float_fields : tuple of str
-        The names of the float fields of ``record``'s 0.3 model.
-    path : str
-        Where ``record`` is in the file, such as ``star_lists[0]``, for the
-        error message.
-
-    Raises
-    ------
-    ValueError
-        If one of ``float_fields`` holds infinity or NaN, as a number or as a
-        numeric string; the message names ``path`` and the field.
-    """
-    for name in float_fields:
-        if name in record:
-            number = _as_number(record[name])
-            if number is not None and not math.isfinite(number):
-                raise ValueError(
-                    f"{path}.{name} is {record[name]!r}; "
-                    + _0_4_CANNOT_UPGRADE.format(rule="requires a finite number")
-                )
-
-
-def _refuse_overlong(star_list, path):
-    """
-    Refuse a star list with a string longer than 0.4.0 allows.
-
-    Parameters
-    ----------
-    star_list : dict
-        A star list from a 0.3 file.
-    path : str
-        Where ``star_list`` is in the file, such as ``star_lists[0]``, for the
-        error message.
-
-    Raises
-    ------
-    ValueError
-        If one of the fields in `_0_4_MAX_STRING_LENGTHS`, or an entry of
-        ``photometry_software``, is a string with more characters (code
-        points, as pydantic counts them) than 0.4.0 allows; the message names
-        ``path`` and the field.
-    """
-    for name, limit in _0_4_MAX_STRING_LENGTHS.items():
-        value = star_list.get(name)
-        if isinstance(value, str) and len(value) > limit:
-            raise ValueError(
-                f"{path}.{name} has {len(value)} characters; "
-                + _0_4_CANNOT_UPGRADE.format(rule=f"allows at most {limit}")
-            )
-    software = star_list.get("photometry_software")
-    if isinstance(software, (list, tuple)):
-        for index, entry in enumerate(software):
-            if isinstance(entry, str) and len(entry) > _0_4_MAX_PHOTOMETRY_SOFTWARE_ENTRY:
-                raise ValueError(
-                    f"{path}.photometry_software[{index}] has {len(entry)} characters; "
-                    + _0_4_CANNOT_UPGRADE.format(
-                        rule=f"allows at most {_0_4_MAX_PHOTOMETRY_SOFTWARE_ENTRY}"
-                    )
-                )
-
-
-def _star_item_0_4(item, path):
-    """
-    Migrate one star item of a 0.3 file to schema version 0.4.0.
-
-    Parameters
-    ----------
-    item : object
-        One entry of a star list's ``staritems``; see `_keep_defined` for
-        what it may be.
-    path : str
-        Where ``item`` is in the file, such as ``star_lists[0].staritems[2]``,
-        for the error message.
-
-    Returns
-    -------
-    dict or object
-        ``item`` as a dict with only the keys the 0.3 ``StarItem`` defines,
-        or ``item`` unchanged if it is neither a mapping nor a model.
-
-    Raises
-    ------
-    ValueError
-        If a float field of ``item`` holds infinity or NaN.
-    """
-    item = _keep_defined(item, _aavso_starlist_v0_3.StarItem)
-    if isinstance(item, dict):
-        _refuse_non_finite(item, _0_3_STAR_ITEM_FLOATS, path)
-    return item
-
-
-def _star_list_0_4(star_list, path):
-    """
-    Migrate one star list of a 0.3 file to schema version 0.4.0.
-
-    Parameters
-    ----------
-    star_list : object
-        One entry of ``star_lists``; see `_keep_defined` for what it may be.
-    path : str
-        Where ``star_list`` is in the file, such as ``star_lists[0]``, for the
-        error message.
-
-    Returns
-    -------
-    dict or object
-        ``star_list`` as a dict with only the keys the 0.3 ``StarList``
-        defines, a ``stack`` below 1 set to None, and each of its star items
-        migrated by `_star_item_0_4` (``staritems`` becomes a list); or
-        ``star_list`` unchanged if it is neither a mapping nor a model.
-
-    Raises
-    ------
-    ValueError
-        If a float field of the star list or of one of its star items holds
-        infinity or NaN, a string field is longer than 0.4.0 allows, or the
-        star list has more than 100000 star items.
-    """
-    star_list = _keep_defined(star_list, _aavso_starlist_v0_3.StarList)
-    if not isinstance(star_list, dict):
-        return star_list
-    _refuse_non_finite(star_list, _0_3_STAR_LIST_FLOATS, path)
-    _refuse_overlong(star_list, path)
-    # A stack of 0 or less counts no images; "not applicable" is its honest
-    # reading. The frozen 0.3 model also took "0" and False, so read numbers.
-    if "stack" in star_list:
-        number = _as_number(star_list["stack"])
-        if number is not None and number < 1:
-            star_list["stack"] = None
-    items = star_list.get("staritems")
-    if isinstance(items, (list, tuple)):
-        if len(items) > _0_4_MAX_STARITEMS:
-            raise ValueError(
-                f"{path}.staritems has {len(items)} entries; "
-                + _0_4_CANNOT_UPGRADE.format(rule=f"allows at most {_0_4_MAX_STARITEMS}")
-            )
-        star_list["staritems"] = [
-            _star_item_0_4(item, f"{path}.staritems[{index}]") for index, item in enumerate(items)
-        ]
-    return star_list
-
-
-def _migrate_0_3_to_0_4(data):
-    """
-    Migrate a 0.3 starlist set to schema version 0.4.0.
-
-    Parameters
-    ----------
-    data : dict
-        Raw starlist-set data from a 0.3 file. `upgrade` passes a copy.
-
-    Returns
-    -------
-    dict
-        ``data`` with the keys the 0.3 models do not define dropped at every
-        level (the 0.3 reader ignored them; 0.4.0 forbids them), a ``stack``
-        below 1 set to None on every star list, and ``star_lists`` a list. A
-        tuple of star lists or star items, which only `upgrade` called
-        directly can pass, is handled too.
-
-    Raises
-    ------
-    ValueError
-        If a float field holds infinity or NaN, a string field is longer
-        than 0.4.0 allows, or a star list has more than 100000 star items.
-        Through `StarListSet` pydantic reports it as a ``ValidationError``
-        (type ``value_error``); from `upgrade` it is raised as is. Such a
-        file is valid for 0.3 but has no honest 0.4 form.
-    """
-    data = _keep_defined(data, _aavso_starlist_v0_3.StarListSet)
-    star_lists = data.get("star_lists")
-    if isinstance(star_lists, (list, tuple)):
-        data["star_lists"] = [
-            _star_list_0_4(star_list, f"star_lists[{index}]")
-            for index, star_list in enumerate(star_lists)
-        ]
-    return data
-
-
-# What schema version 1.0.0 forbids that 0.4 allowed, as literals: this migration
-# is frozen once released, so it must not read these from the live models.
-_0_4_STAR_LIST_FLOATS = (
-    "site_lat", "site_lon", "site_elev", "exposure", "egain", "bias", "fwhm", "absolute_focus",
-)
-_0_4_STAR_LIST_INTS = ("width", "height", "stack", "adc_depth", "largest_usable_adu_value")
-_0_4_STAR_ITEM_FLOATS = (
-    "x", "y", "ra", "dec", "tot_count", "count_err", "bkgd_count", "peak_count", "fwhm",
-)
-_1_CANNOT_UPGRADE = "schema version 1.0.0 {rule}, so this file cannot be upgraded to it"
-_1_OBSERVER = re.compile(r"[A-Za-z]{2,7}")
-_1_MAX_STRING_LENGTHS = {"tel_manufac": 31, "tel_model": 31}
-_1_INT_MAXIMA = {
-    "width": 32767, "height": 32767, "stack": 32767, "adc_depth": 64,
-    "largest_usable_adu_value": 2_147_483_647,
-}
-# No star can be further out than the largest image 1.0.0 allows.
-_1_STAR_ITEM_MAXIMA = {"x": 32767, "y": 32767}
-_1_MAX_STAR_LISTS = 1000
-_1_MAX_PHOTOMETRY_SOFTWARE = 100
-# Numeric fields 1.0.0 requires to be greater than 0 (0.4 allowed 0), strings
-# it requires to be non-empty, the range of site_elev and the one refframe.
-_1_POSITIVE_STAR_LIST = ("exposure", "egain", "largest_usable_adu_value")
-_1_POSITIVE_STAR_ITEM = ("count_err",)
-_1_NON_EMPTY = ("tel_manufac", "tel_model")
-_1_SITE_ELEV_RANGE = (-500, 9000)
-_1_REFFRAME = "ICRS"
-# The numpy dtype kinds (bool, str, bytes, void) of a numpy wrapper of a
-# value 1.0.0 refuses in a numeric field.
-_1_REPAIRED_DTYPE_KINDS = "bUSV"
-_1_OBS_TIME = re.compile(
-    r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-    r"[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
-    r"(\.[0-9]{1,6})?(Z|\+00:00)?"
-)
-
-
-# Read a number in lax mode, as the frozen 0.4 models read a bool or a string
-# in a numeric field.
-_LAX_FLOAT = TypeAdapter(float)
-_LAX_INT = TypeAdapter(int)
-
-
-def _repair_numbers(record, float_fields, int_fields=()):
-    """
-    Turn a bool, string or bytes in a numeric field into the number 0.4 read.
-
-    The 0.4 models read numbers in pydantic's lax mode, so a file could hold
-    ``true`` or ``"1000"`` in a numeric field and be valid; 1.0.0 refuses
-    both, as JSON Schema does. The number the 0.4 reader produced is the
-    honest reading of such a value. Exactly what `_reject_bool_and_str`
-    refuses is repaired: a bool, a str or bytes, or a numpy wrapper of one
-    (a numpy scalar or a zero-dimensional array of dtype kind ``b``, ``U``,
-    ``S`` or ``V``), which is unwrapped first. A string lax mode cannot
-    read as an int, such as ``"5E+1"`` (what a ``Decimal`` with an exponent,
-    which the 0.4 models read as 50, becomes in plain data), is read as a
-    ``Decimal`` and then as the number.
-
-    Parameters
-    ----------
-    record : dict
-        A star list or star item from a 0.4 file, modified in place.
-    float_fields : tuple of str
-        The names of the float fields of ``record``'s 0.4 model.
-    int_fields : tuple of str, optional
-        The names of its int fields. Default ``()``: none.
-
-    Notes
-    -----
-    Through the model every such value can be read, since the frozen 0.4
-    model has already accepted it. From `upgrade` called directly, a value
-    lax mode cannot read as a number (``"high"``, say) is left as given, for
-    validation to reject.
-    """
-    for names, adapter in ((float_fields, _LAX_FLOAT), (int_fields, _LAX_INT)):
-        for name in names:
-            value = record.get(name)
-            if (
-                isinstance(value, (np.generic, np.ndarray))
-                and np.ndim(value) == 0
-                and value.dtype.kind in _1_REPAIRED_DTYPE_KINDS
-            ):
-                value = value.item()
-            if not isinstance(value, (bool, str, bytes, bytearray)):
-                continue
-            try:
-                record[name] = adapter.validate_python(value)
-            except ValidationError:
-                if isinstance(value, str):
-                    try:
-                        record[name] = adapter.validate_python(decimal.Decimal(value))
-                    except (decimal.InvalidOperation, ValidationError):
-                        pass
-
-
-def _refuse_over_limit(path, count, limit, unit):
-    """
-    Refuse a value that is over a limit of 1.0.0.
-
-    Parameters
-    ----------
-    path : str
-        Where the value is in the file, such as ``star_lists[0].tel_model``,
-        for the error message.
-    count : int
-        How long or how many the value is.
-    limit : int
-        The most 1.0.0 allows.
-    unit : str
-        What ``count`` counts, such as ``characters`` or ``entries``.
-
-    Raises
-    ------
-    ValueError
-        If ``count`` is over ``limit``; the message names ``path``.
-    """
-    if count > limit:
-        raise ValueError(
-            f"{path} has {count} {unit}; "
-            + _1_CANNOT_UPGRADE.format(rule=f"allows at most {limit}")
-        )
-
-
-def _refuse_not_positive(record, names, path):
-    """
-    Refuse a number that 1.0.0 requires to be greater than 0 and is not.
-
-    Parameters
-    ----------
-    record : dict
-        A star list or star item from a 0.4 file, after `_repair_numbers`.
-    names : tuple of str
-        The fields of ``record`` that 1.0.0 requires to be greater than 0.
-    path : str
-        Where ``record`` is in the file, such as ``star_lists[0]``, for the
-        error message.
-
-    Raises
-    ------
-    ValueError
-        If one of the fields holds a number that is 0 or less; the message
-        names the field. A value that is not a number is left for validation
-        to reject.
-    """
-    for name in names:
-        number = _as_number(record.get(name))
-        if number is not None and number <= 0:
-            raise ValueError(
-                f"{path}.{name} is {record[name]!r}; "
-                + _1_CANNOT_UPGRADE.format(rule="requires more than 0")
-            )
-
-
-def _refuse_over_maximum(record, maxima, path):
-    """
-    Refuse a number that is over its maximum in 1.0.0.
-
-    Parameters
-    ----------
-    record : dict
-        A star list or star item from a 0.4 file, after `_repair_numbers`.
-    maxima : dict of str to int
-        The largest value 1.0.0 allows in each field of ``record`` that has
-        a new maximum.
-    path : str
-        Where ``record`` is in the file, such as ``star_lists[0]``, for the
-        error message.
-
-    Raises
-    ------
-    ValueError
-        If one of the fields holds a number over its maximum; the message
-        names the field. A value that is not a number is left for validation
-        to reject.
-    """
-    for name, limit in maxima.items():
-        # _repair_numbers has already read "70000" as 70000; _as_number also
-        # reads numbers upgrade() called directly may pass, such as numpy
-        # integers or ints too large for a float.
-        number = _as_number(record.get(name))
-        if number is not None and number > limit:
-            raise ValueError(
-                f"{path}.{name} is {record[name]!r}; "
-                + _1_CANNOT_UPGRADE.format(rule=f"allows at most {limit}")
-            )
-
-
-def _star_list_1(star_list, path):
-    """
-    Migrate one star list of a 0.4 file to schema version 1.0.0.
-
-    Parameters
-    ----------
-    star_list : object
-        One entry of ``star_lists``; see `_keep_defined` for what it may be.
-    path : str
-        Where ``star_list`` is in the file, such as ``star_lists[0]``, for the
-        error message.
-
-    Returns
-    -------
-    dict or object
-        ``star_list`` as a dict with its observer code uppercased, a bool,
-        string or bytes (or a numpy wrapper of one) in a numeric field of it
-        or of one of its star items replaced by the number the 0.4 reader read it as (see `_repair_numbers`), and
-        ``staritems`` a list; or ``star_list`` unchanged if it is neither a
-        mapping nor a model.
-
-    Raises
-    ------
-    ValueError
-        If the observer code is not 2 to 7 letters, or the star list or one
-        of its star items holds any other value the 1.0.0 rules forbid.
-    """
-    star_list = _keep_defined(star_list, _aavso_starlist_v0_4.StarList)
-    if not isinstance(star_list, dict):
-        return star_list
-    _repair_numbers(star_list, _0_4_STAR_LIST_FLOATS, _0_4_STAR_LIST_INTS)
-    observer = star_list.get("observer")
-    if isinstance(observer, str):
-        # AAVSO issues observer codes in uppercase; the letters are the code.
-        if not _1_OBSERVER.fullmatch(observer):
-            raise ValueError(
-                f"{path}.observer is {observer!r}; "
-                + _1_CANNOT_UPGRADE.format(rule="requires an observer code of 2 to 7 letters")
-            )
-        star_list["observer"] = observer.upper()
-    obs_time = star_list.get("obs_time")
-    if isinstance(obs_time, str) and not _1_OBS_TIME.fullmatch(obs_time):
-        raise ValueError(
-            f"{path}.obs_time is {obs_time!r}; "
-            + _1_CANNOT_UPGRADE.format(
-                rule="requires obs_time of the form YYYY-MM-DDTHH:MM:SS[.ffffff][Z|+00:00]"
-            )
-        )
-    for name, limit in _1_MAX_STRING_LENGTHS.items():
-        value = star_list.get(name)
-        if isinstance(value, str):
-            _refuse_over_limit(f"{path}.{name}", len(value), limit, "characters")
-    for name in _1_NON_EMPTY:
-        if isinstance(star_list.get(name), str) and not star_list[name]:
-            raise ValueError(
-                f"{path}.{name} is empty; "
-                + _1_CANNOT_UPGRADE.format(rule="requires at least 1 character")
-            )
-    refframe = star_list.get("refframe")
-    if isinstance(refframe, str) and refframe != _1_REFFRAME:
-        raise ValueError(
-            f"{path}.refframe is {refframe!r}; "
-            + _1_CANNOT_UPGRADE.format(rule=f"accepts only {_1_REFFRAME}")
-        )
-    _refuse_not_positive(star_list, _1_POSITIVE_STAR_LIST, path)
-    site_elev = _as_number(star_list.get("site_elev"))
-    low, high = _1_SITE_ELEV_RANGE
-    if site_elev is not None and not low <= site_elev <= high:
-        raise ValueError(
-            f"{path}.site_elev is {star_list['site_elev']!r}; "
-            + _1_CANNOT_UPGRADE.format(rule=f"allows {low} to {high}")
-        )
-    _refuse_over_maximum(star_list, _1_INT_MAXIMA, path)
-    software = star_list.get("photometry_software")
-    if isinstance(software, (list, tuple)):
-        _refuse_over_limit(
-            f"{path}.photometry_software", len(software), _1_MAX_PHOTOMETRY_SOFTWARE, "entries"
-        )
-    items = star_list.get("staritems")
-    if isinstance(items, (list, tuple)):
-        items = [_keep_defined(item, _aavso_starlist_v0_4.StarItem) for item in items]
-        for index, item in enumerate(items):
-            if isinstance(item, dict):
-                _repair_numbers(item, _0_4_STAR_ITEM_FLOATS)
-                _refuse_not_positive(
-                    item, _1_POSITIVE_STAR_ITEM, f"{path}.staritems[{index}]"
-                )
-                _refuse_over_maximum(
-                    item, _1_STAR_ITEM_MAXIMA, f"{path}.staritems[{index}]"
-                )
-        star_list["staritems"] = items
-    return star_list
-
-
-def _migrate_0_4_to_1(data):
-    """
-    Migrate a 0.4 starlist set to schema version 1.0.0.
-
-    Parameters
-    ----------
-    data : dict
-        Raw starlist-set data from a 0.4 file. `upgrade` passes a copy, so it
-        is modified in place.
-
-    Returns
-    -------
-    dict
-        ``data`` with each star list migrated by `_star_list_1`: observer
-        codes uppercased and a bool, string or bytes (or a numpy wrapper of
-        one) in a numeric field replaced by the number the 0.4 reader read
-        it as. ``star_lists`` becomes a list.
-        A tuple of star lists or star items, which only `upgrade` called
-        directly can pass, is handled too.
-
-    Raises
-    ------
-    ValueError
-        If the file has more than 1000 star lists, or a star list or one of
-        its star items has a value 1.0.0 cannot hold (see `_star_list_1`). Through `StarListSet`
-        pydantic reports it as a ``ValidationError`` (type ``value_error``);
-        from `upgrade` it is raised as is. Such a file is valid for 0.4 but
-        has no honest 1.0.0 form.
-    """
-    star_lists = data.get("star_lists")
-    if isinstance(star_lists, (list, tuple)):
-        _refuse_over_limit("star_lists", len(star_lists), _1_MAX_STAR_LISTS, "entries")
-        data["star_lists"] = [
-            _star_list_1(star_list, f"star_lists[{index}]")
-            for index, star_list in enumerate(star_lists)
-        ]
-    return data
-
-
 # Keyed by the generation a file is in; the value takes it to the next generation.
 # Each breaking change adds an entry here, keyed by the generation being left,
-# with a frozen copy of that generation's models in its own _aavso_starlist_*.py.
-_MIGRATIONS = {
-    "legacy": _Migration(
-        _aavso_starlist_legacy.StarListSet,
-        "0.2.0",
-        _migrate_legacy_to_0_2,
-        "schema_version became required; no other field changed",
-    ),
-    "0.2": _Migration(
-        _aavso_starlist_v0_2.StarListSet,
-        "0.3.0",
-        _migrate_0_2_to_0_3,
-        'photometry_software became required; every star list gets ["unknown"]',
-    ),
-    "0.3": _Migration(
-        _aavso_starlist_v0_3.StarListSet,
-        "0.4.0",
-        _migrate_0_3_to_0_4,
-        "keys the 0.3 schema does not define were dropped and a stack below 1 became null",
-    ),
-    "0.4": _Migration(
-        _aavso_starlist_v0_4.StarListSet,
-        "1.0.0",
-        _migrate_0_4_to_1,
-        "observer codes were uppercased and numbers given as strings or booleans became numbers",
-    ),
-}
+# with a frozen copy of that generation's models in its own _aavso_starlist_*.py
+# and its migration function above. Empty until the first breaking change after
+# 1.0.0: the steps from the versions before 1.0.0 were removed, see the README.
+_MIGRATIONS: dict[str, _Migration] = {}
 
 
 def _released_versions():
@@ -1765,41 +1081,41 @@ def _supported_generation(data):
     NewerSchemaVersionError
         If the file was written against a newer schema than this reader.
     UnsupportedSchemaVersionError
-        If the version is null, cannot be interpreted, is 0.2.0 or later but
-        was never released, or has no migration path.
+        If the version is missing, null, cannot be interpreted, is before
+        1.0.0, was never released, or has no migration path.
     """
-    # Only a missing field means legacy; an explicit null was never valid.
-    if "schema_version" in data and data["schema_version"] is None:
+    if "schema_version" not in data:
+        raise UnsupportedSchemaVersionError("There is no schema_version")
+    original = data["schema_version"]
+    if original is None:
         raise UnsupportedSchemaVersionError("schema_version is null")
 
-    original = data.get("schema_version")
     generation = _generation(original)
-    supported = _parse_semver(SCHEMA_VERSION)
-    parsed = None if generation == "legacy" else _parse_semver(original)
+    parsed = _parse_semver(original)
     # Any newer version is refused, even in the current generation: this reader
     # cannot know what changed, and a newer version of its own generation (a
-    # patch while 0.y.z, a minor from 1.0.0 on) may add fields it would
-    # silently drop.
-    if parsed is not None and parsed > supported:
+    # minor or a patch) may add fields it would silently drop.
+    if parsed > _parse_semver(SCHEMA_VERSION):
         raise NewerSchemaVersionError(
             f"File has schema_version {original!r}, newer than the "
             f"{SCHEMA_VERSION!r} this reader supports; upgrade the "
             "aavso-starlist-schema package."
         )
-    # A version from 0.2.0 up to the current one must be one that was actually
-    # released. (Anything earlier is legacy, and parsed is None.)
-    if parsed is not None and parsed not in _released_versions():
+    if generation != _generation(SCHEMA_VERSION) and generation not in _MIGRATIONS:
+        if parsed < (1, 0, 0):
+            raise UnsupportedSchemaVersionError(_BEFORE_1.format(version=original))
+        raise UnsupportedSchemaVersionError(
+            f"File has schema_version {original!r}, for which there is no "
+            f"migration to the {SCHEMA_VERSION!r} this reader supports."
+        )
+    # A version this reader has a path from must be one that was actually
+    # released.
+    if parsed not in _released_versions():
         raise UnsupportedSchemaVersionError(
             f"File has schema_version {original!r}, which was never released; "
             f"see the archived versions under {DATA_DIR.name}/."
         )
-    if generation == _generation(SCHEMA_VERSION) or generation in _MIGRATIONS:
-        return generation
-
-    raise UnsupportedSchemaVersionError(
-        f"File has schema_version {original!r}, for which there is no "
-        f"migration to the {SCHEMA_VERSION!r} this reader supports."
-    )
+    return generation
 
 
 def validate_as_written(data):
@@ -1821,12 +1137,13 @@ def validate_as_written(data):
     Raises
     ------
     pydantic.ValidationError
-        If the data does not match the schema of its own generation.
+        If the data does not match the schema of its own generation, or has
+        no ``schema_version``.
     NewerSchemaVersionError
         If the file was written against a newer schema than this reader.
     UnsupportedSchemaVersionError
-        If the version is null, cannot be interpreted, is 0.2.0 or later but
-        was never released, or has no migration path.
+        If the version is null, cannot be interpreted, is before 1.0.0, was
+        never released, or has no migration path.
 
     Notes
     -----
@@ -1837,26 +1154,19 @@ def validate_as_written(data):
     current model and, like any `StarListSet`, states `SCHEMA_VERSION`, even
     if the file stated an older version of the generation.
 
-    It does not apply anything a later version added: for instance a 0.3.x
-    file may hold infinity or NaN, strings of any length, more than 100000
-    star items or a ``stack`` of 0, and a 0.4.x file an observer code that
-    is not 2 to 7 uppercase letters, an ``obs_time`` not of the 1.0.0 form,
-    or a value over a 1.0.0 limit, which ``model_dump(mode="json")`` of the
-    result emits as they are. A boolean or numeric string in a numeric field
-    is also accepted, but comes back as the number the 0.4 model read it as.
-    To hold every file to the current schema, read it with
-    ``StarListSet.model_validate`` or `validate_file`, which upgrade it.
+    It does not apply anything a later generation added. To hold every file
+    to the current schema, read it with ``StarListSet.model_validate`` or
+    `validate_file`, which upgrade it.
 
-    A legacy file without a ``schema_version`` comes back with the legacy
-    model's frozen default in that field, a version the file never stated. To
-    pass the result on, use ``model_dump(exclude_unset=True)``, or validate
-    the raw data with `StarListSet` directly.
+    While 1.0.0 is the only generation this package reads there is no older
+    generation, so the result is always a `StarListSet`.
 
-    Data that is not a JSON object at all (a list, ``null``, a number) has no
-    version to read, so it is handed to `StarListSet` for the same
-    ``ValidationError`` that the default validation raises.
+    Data that is not a JSON object at all (a list, ``null``, a number), or
+    that has no ``schema_version``, has no version to read, so it is handed
+    to `StarListSet` for the same ``ValidationError`` that the default
+    validation raises.
     """
-    if not isinstance(data, Mapping):
+    if not isinstance(data, Mapping) or "schema_version" not in data:
         return StarListSet.model_validate(data)
     generation = _supported_generation(data)
     if generation in _MIGRATIONS:
@@ -1881,9 +1191,8 @@ def validate_file(path, as_written=False):
     as_written : bool, optional
         If ``True``, validate the file against the schema of the version it
         states, without upgrading it; see `validate_as_written`. That does
-        not apply anything a later version added (a 0.3.x file may hold
-        infinity or NaN, for one), so to hold every file to the current
-        schema leave this ``False``. Default is ``False``: validate the file
+        not apply anything a later generation added, so to hold every file
+        to the current schema leave this ``False``. Default is ``False``: validate the file
         and upgrade it to the current schema version, as `StarListSet` does.
 
     Returns
@@ -1904,7 +1213,8 @@ def validate_file(path, as_written=False):
     json.JSONDecodeError
         If the file is not valid JSON.
     pydantic.ValidationError
-        If the file does not match the schema of its own generation.
+        If the file does not match the schema of its own generation, or has
+        no ``schema_version``.
     MigrationResultError
         If the file was valid for its own generation but not after being
         upgraded; a bug in a migration, not in the file. Never raised with
@@ -1912,8 +1222,8 @@ def validate_file(path, as_written=False):
     NewerSchemaVersionError
         If the file was written against a newer schema than this reader.
     UnsupportedSchemaVersionError
-        If the version is null, cannot be interpreted, is 0.2.0 or later but
-        was never released, or has no migration path.
+        If the version is null, cannot be interpreted, is before 1.0.0, was
+        never released, or has no migration path.
 
     Warns
     -----
@@ -2134,8 +1444,8 @@ def upgrade(data):
     NewerSchemaVersionError
         If the file was written against a newer schema than this reader.
     UnsupportedSchemaVersionError
-        If the version is null, cannot be interpreted, is 0.2.0 or later but
-        was never released, or has no migration path.
+        If the version is missing, null, cannot be interpreted, is before
+        1.0.0, was never released, or has no migration path.
     ValueError
         If a migration refuses the data because the target generation cannot
         hold it; the message names the field.
@@ -2145,8 +1455,8 @@ def upgrade(data):
     SchemaMigrationWarning
         Once, if the data had to be migrated.
     """
-    original = data.get("schema_version")
     generation = _supported_generation(data)
+    original = data["schema_version"]
     current_generation = _generation(SCHEMA_VERSION)
 
     # Always a copy, so the result never shares anything with the input.
@@ -2176,9 +1486,8 @@ def upgrade(data):
     # version, which may be later than the last step's target.
     upgraded["schema_version"] = SCHEMA_VERSION
 
-    was = "missing" if original is None else repr(original)
     warnings.warn(
-        f"Starlist file schema_version was {was}; upgraded to "
+        f"Starlist file schema_version was {original!r}; upgraded to "
         f"{upgraded['schema_version']!r} ({'; '.join(summaries)}).",
         SchemaMigrationWarning,
         stacklevel=2,
@@ -2227,8 +1536,10 @@ class StarListSet(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin
         Validate data from an older schema version as given, then upgrade it.
 
         This runs for ``model_validate``, ``model_validate_json`` and the
-        constructor, so every way of creating a `StarListSet` reads old files.
-        Data from an older generation goes through three steps:
+        constructor, so every way of creating a `StarListSet` reads files of
+        an older generation that has a migration (none has yet: 1.0.0 is the
+        oldest version this package reads). Data from an older generation
+        goes through three steps:
 
         1. With `_prune_and_materialize`, read an instance of a frozen
            model of the data's own generation as a dict of its fields, drop
@@ -2245,6 +1556,8 @@ class StarListSet(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin
 
         Data already in the current generation only gets step 3, stamped with
         `SCHEMA_VERSION` if it states an older version of that generation.
+        Data without a ``schema_version`` also only gets step 3, which
+        reports the missing field like any other.
 
         Parameters
         ----------
@@ -2281,7 +1594,7 @@ class StarListSet(BaseModel, PrettyPrintMixin, GenerateInstanceFromExamplesMixin
         """
         if isinstance(data, Mapping):
             data = dict(data)
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or "schema_version" not in data:
             return handler(data)
         generation = _supported_generation(data)
         if generation not in _MIGRATIONS:

@@ -1155,8 +1155,8 @@ def test_schema_pattern_admits_only_released_versions_of_current_generation(
     # The schema_version pattern in the generated schema admits only released
     # versions of the current generation, up to the current version, so other
     # tools validating a file against the schema reject what the model rejects.
-    # (The model itself upgrades or raises a SchemaVersionError before the
-    # pattern is reached; see test_migration.py.)
+    # (The model itself raises a SchemaVersionError before the pattern is
+    # reached; see test_migration.py.)
     schema = json.loads(generate_star_list_set_schema())
     pattern = schema["properties"]["schema_version"]["pattern"]
     major, minor, patch = SCHEMA_VERSION.split(".")
@@ -1164,8 +1164,8 @@ def test_schema_pattern_admits_only_released_versions_of_current_generation(
     assert re.search(pattern, SCHEMA_VERSION)
     for bad_version in [
         "banana",
-        "0.0.1.dev451+gde1568f",  # legacy dev string
-        "0.1.0",  # before versioning began
+        "0.0.1.dev451+gde1568f",  # package version, from before 1.0.0
+        "0.4.1",  # a released version before 1.0.0
         f"{major}.{minor}.{int(patch) + 1}",  # newer, same generation
         next_generation_version,
     ]:

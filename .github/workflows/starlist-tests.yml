@@ -56,12 +56,14 @@ jobs:
 
       - name: Check archived schema files are unchanged
         # aavso_starlist_schema_data/v<version>/ is the permanent record of each
-        # schema version, and aavso_starlist_schema_data/legacy/ of the schema
-        # before versioning began. A PR
+        # schema version from 1.0.0 on. A PR
         # may add an archive but never modify, delete or rename one
         # (--diff-filter=a is every kind of change except an addition).
+        # The archives of the versions before 1.0.0 (v0.*/ and legacy/) are not
+        # guarded: they were removed together with the code that read them, in
+        # the change that made this job cover v1.0.0 onward only.
         run: |
           git fetch origin ${{ github.base_ref }}
           git diff --exit-code --name-only --diff-filter=a \
             origin/${{ github.base_ref }}... -- \
-            'aavso_starlist_schema_data/v*' aavso_starlist_schema_data/legacy
+            'aavso_starlist_schema_data/v[1-9]*'
