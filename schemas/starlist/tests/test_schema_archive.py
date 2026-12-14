@@ -6,7 +6,9 @@ without bumping the version fails here. CI separately rejects a pull request
 that modifies or deletes an archived file.
 
 The frozen models of earlier generations are held to the same archive, so a
-frozen model cannot change either.
+frozen model cannot change either. There is none yet: versions before 1.0.0
+were removed, and the first frozen module comes with the first breaking
+change after 1.0.0.
 """
 
 import importlib
@@ -89,18 +91,15 @@ def _generation_archive(generation):
     Parameters
     ----------
     generation : str
-        The generation of a frozen model: ``"legacy"``, or a generation such
-        as ``"0.2"`` or ``"1"``, which may still be the current one.
+        The generation of a frozen model, such as ``"1"``, which may still
+        be the current one.
 
     Returns
     -------
     pathlib.Path
-        ``legacy/schema_definition.json`` under ``DATA_DIR`` for the legacy
-        generation, otherwise the file from the newest ``v<version>/`` whose version
-        is in ``generation``.
+        The file from the newest ``v<version>/`` under ``DATA_DIR`` whose
+        version is in ``generation``.
     """
-    if generation == "legacy":
-        return DATA_DIR / "legacy" / "schema_definition.json"
     in_generation = [
         (version, directory)
         for version, directory in archived_versions()
@@ -111,9 +110,8 @@ def _generation_archive(generation):
     return directory / "schema_definition.json"
 
 
-# A frozen module is named for its generation: _aavso_starlist_legacy for legacy,
-# _aavso_starlist_v0_2 for 0.2, _aavso_starlist_v1 for 1.
-FROZEN_PREFIX = "_aavso_starlist_"
+# A frozen module is named for its generation: _aavso_starlist_v1 for 1.
+FROZEN_PREFIX = "_aavso_starlist_v"
 
 
 def _frozen_module_name(generation):
@@ -123,16 +121,14 @@ def _frozen_module_name(generation):
     Parameters
     ----------
     generation : str
-        ``"legacy"``, or a generation such as ``"0.2"`` or ``"1"``.
+        A generation such as ``"1"``.
 
     Returns
     -------
     str
-        The module name, e.g. ``"_aavso_starlist_v0_2"`` for ``"0.2"``.
+        The module name, e.g. ``"_aavso_starlist_v1"`` for ``"1"``.
     """
-    if generation == "legacy":
-        return FROZEN_PREFIX + "legacy"
-    return FROZEN_PREFIX + "v" + generation.replace(".", "_")
+    return FROZEN_PREFIX + generation
 
 
 def frozen_generations():
@@ -145,23 +141,24 @@ def frozen_generations():
     Returns
     -------
     list of str
-        The generation of each ``_aavso_starlist_*.py`` module, sorted.
+        The generation of each ``_aavso_starlist_v*.py`` module, sorted.
+        Empty until the first breaking change after 1.0.0.
     """
     package_dir = Path(aavso_starlist_schema.__file__).parent
     generations = []
     for path in package_dir.glob(FROZEN_PREFIX + "*.py"):
-        suffix = path.stem.removeprefix(FROZEN_PREFIX)
-        match = re.fullmatch(r"legacy|v(0_[1-9]\d*|[1-9]\d*)", suffix)
-        assert match, (
-            f"{path.name} is not named for a generation, like "
-            f"{FROZEN_PREFIX}legacy.py, {FROZEN_PREFIX}v0_2.py or {FROZEN_PREFIX}v1.py"
+        generation = path.stem.removeprefix(FROZEN_PREFIX)
+        assert re.fullmatch(r"[1-9]\d*", generation), (
+            f"{path.name} is not named for a generation, like {FROZEN_PREFIX}1.py"
         )
-        generations.append("legacy" if suffix == "legacy" else suffix[1:].replace("_", "."))
+        generations.append(generation)
     return sorted(generations)
 
 
 @pytest.mark.parametrize("generation", frozen_generations())
 def test_frozen_model_matches_its_archive(generation):
+    # While there is no frozen module this has no cases, and pytest reports
+    # it as skipped; it starts to run with the first frozen module.
     # The frozen model of a generation must generate exactly the newest
     # archived schema of that generation. This is what keeps a frozen model
     # frozen: any edit to it, or to code it shares with the live models, fails
@@ -175,6 +172,8 @@ def test_frozen_model_matches_its_archive(generation):
 
 @pytest.mark.parametrize("generation", _MIGRATIONS)
 def test_migration_validates_with_its_frozen_model(generation):
+    # While no migration is registered this has no cases, and pytest reports
+    # it as skipped; it starts to run with the first migration.
     # Each migration validates a file against the frozen StarListSet of the
     # generation it starts from, so that model is the one checked against the
     # archive above. A frozen module that is not registered yet is fine.
