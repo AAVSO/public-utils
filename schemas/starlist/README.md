@@ -29,10 +29,11 @@ file with no `schema_version` at all is refused with the usual pydantic
 `ValidationError` for a missing field.
 
 The last revision of this package that read those files, and upgraded them to
-1.0.0, is commit `78179ca`. To read or upgrade one, install that revision:
+1.0.0, is tagged `starlist-last-pre-1.0` (commit `78179ca`). To read or
+upgrade one, install that revision:
 
 ```bash
-pip install "aavso-starlist-schema @ git+https://github.com/AAVSO/public-utils.git@78179ca859fa03d385176ef7cb18a79502753f30#subdirectory=schemas/starlist"
+pip install "aavso-starlist-schema @ git+https://github.com/AAVSO/public-utils.git@starlist-last-pre-1.0#subdirectory=schemas/starlist"
 ```
 
 The schema files of those versions are under `aavso_starlist_schema_data/` at
@@ -234,7 +235,8 @@ generates, archives and runs the tests.
 
 No breaking change has been made since 1.0.0, so the package holds no frozen
 module, no migration and no sample files yet. The ones for the versions
-before 1.0.0 can be seen at commit `78179ca`, the last that had them.
+before 1.0.0 can be seen at the tag `starlist-last-pre-1.0`, the last commit
+that had them.
 
 1. *New generation only.* Before touching the live models, make a frozen copy
    of the models of the generation being left, in a new module named for it,

@@ -897,11 +897,12 @@ _STRICT_SEMVER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 _PACKAGE_VERSION_BEFORE_1 = re.compile(r"0\.[01](\.\d+)?\.dev\d+(\+.*)?")
 
 # Said for every version before 1.0.0. The README gives the install line for
-# that commit.
+# that tag.
 _BEFORE_1 = (
     "File has schema_version {version!r}; this package reads schema 1.0.0 and "
-    "later only. Released versions before 1.0.0 were last read at commit 78179ca "
-    "of AAVSO/public-utils; see the README."
+    "later only. Released versions before 1.0.0 were last read at the tag "
+    "starlist-last-pre-1.0 (commit 78179ca) of AAVSO/public-utils; see the "
+    "README."
 )
 
 
