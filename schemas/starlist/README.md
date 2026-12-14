@@ -8,7 +8,7 @@ Version 1.0.0 of the schema will be released shortly. It will be a breaking chan
 There is a [human-readable description of the schema](https://github.com/AAVSO/public-utils/blob/main/schemas/starlist/aavso_starlist_schema_data/schema_definition.md) available. In brief, a star file contains a single StarListSet, corresponding to one or more images, which contains one or more `StarList`s. Each StarList contains one or more `StarItem`s, which describe the stars in the image, along with metadata about the image and star list.
 
 ## Schema description for computers
-The JSON schemas that can be used to validate starlists in a number of programming languages are in the [schema definition folder](https://github.com/AAVSO/public-utils/tree/main/schemas/starlist/aavso_starlist_schema_data). Each released version is archived in its own `v<version>/` folder (for example `v0.3.1/schema_definition.json`); the current version is the one in the highest-numbered folder, and a duplicate of it is also at the top of the folder, called [`schema_definition.json`](https://github.com/AAVSO/public-utils/blob/main/schemas/starlist/aavso_starlist_schema_data/schema_definition.json).
+The JSON schemas that can be used to validate starlists in a number of programming languages are in the [schema definition folder](https://github.com/AAVSO/public-utils/tree/main/schemas/starlist/aavso_starlist_schema_data). Each released version from 1.0.0 on is archived in its own `v<version>/` folder (for example `v1.0.0/schema_definition.json`); the current version is the one in the highest-numbered folder, and a duplicate of it is also at the top of the folder, called [`schema_definition.json`](https://github.com/AAVSO/public-utils/blob/main/schemas/starlist/aavso_starlist_schema_data/schema_definition.json).
 
 ## Schema tools for Python
 
@@ -19,6 +19,24 @@ The package is not on PyPI; install it from this repository:
 ```bash
 pip install "aavso-starlist-schema @ git+https://github.com/AAVSO/public-utils.git#subdirectory=schemas/starlist"
 ```
+
+### Files written before schema 1.0.0
+
+This package reads schema 1.0.0 and later. A file written before 1.0.0 (one
+that states a version below 1.0.0, or a package version such as
+`0.1.dev66+g6f57c4d02`) is refused with `UnsupportedSchemaVersionError`. A
+file with no `schema_version` at all is refused with the usual pydantic
+`ValidationError` for a missing field.
+
+The last revision of this package that read those files, and upgraded them to
+1.0.0, is commit `78179ca`. To read or upgrade one, install that revision:
+
+```bash
+pip install "aavso-starlist-schema @ git+https://github.com/AAVSO/public-utils.git@78179ca859fa03d385176ef7cb18a79502753f30#subdirectory=schemas/starlist"
+```
+
+The schema files of those versions are under `aavso_starlist_schema_data/` at
+that commit too.
 
 ### Usage
 
@@ -54,7 +72,8 @@ print(StarList.markdown_table())
 from aavso_starlist_schema import validate_file
 
 # Validate the file and upgrade it to the current schema version if it is
-# older (with a SchemaMigrationWarning); returns a StarListSet
+# from an older generation (with a SchemaMigrationWarning); returns a
+# StarListSet
 star_list_set = validate_file("starlists.json")
 
 # Validate the file against the schema of its own generation, without
@@ -117,35 +136,33 @@ schema itself changes.
 
 `schema_version` is a required field of a starlist file (`StarListSet`). There
 is no default: code that builds a `StarListSet` passes
-`schema_version=SCHEMA_VERSION` explicitly (data without one is treated as a
-legacy file and upgraded with a warning, see below). The generated
+`schema_version=SCHEMA_VERSION` explicitly (data without one is refused with
+the usual pydantic `ValidationError` for a missing field). The generated
 `schema_definition.json` also states its own version in a top-level
 `version` key.
 
 #### Version policy
 
-| Change | From 1.0.0 on | While 0.y.z |
-| --- | --- | --- |
-| Description, a unit written another way with the same meaning, or other annotation only | patch | patch |
-| New optional field | minor | patch |
-| New required field, removal, changed meaning | major | minor |
+| Change | Version bump |
+| --- | --- |
+| Description, a unit written another way with the same meaning, or other annotation only | patch |
+| New optional field | minor |
+| New required field, removal, changed meaning | major |
 
 A *generation* is a set of versions that need no migration between them: a
 reader reads any released version of its own generation up to its own version,
-and refuses newer ones. The generations are `0.2` for 0.2.z, `0.3` for 0.3.z,
-`0.4` for 0.4.z, `1` for 1.y.z (the current one), then `2` for 2.y.z and so
-on, and `legacy` for everything before 0.2.0 (files with no `schema_version`,
-package-version strings such as `0.0.1.dev451+gde1568f`, or a version below
-0.2.0 such as `0.0.1`).
-Crossing a generation boundary requires a migration.
+and refuses newer ones. The generations are `1` for 1.y.z (the current one),
+then `2` for 2.y.z and so on. Crossing a generation boundary requires a
+migration. Versions before 1.0.0 are not read; see
+[Files written before schema 1.0.0](#files-written-before-schema-100).
 
-From 0.4.0 the models forbid keys they do not define (`additionalProperties:
+The models forbid keys they do not define (`additionalProperties:
 false` in the schema), reject infinity and NaN in every float field,
 require `stack` to be 1 or more or `null`, and cap the length of each string
 field and the number of star items (see `schema_definition.json` for the
 limits).
 
-From 1.0.0 the models also require `observer` to be an AAVSO observer code of
+The models also require `observer` to be an AAVSO observer code of
 2 to 7 uppercase letters; refuse a boolean, a string or bytes (such as `true`
 or `"1000"`) in every numeric field, as JSON Schema's `number` and `integer`
 types do; require `obs_time` to be a date and time of the ISO 8601 form
@@ -186,51 +203,49 @@ expressions let `$` also match before a final newline, such as one built
 on Python's `re`, accepts one trailing newline (`"MMU\n"`) in these
 fields; the models refuse it, as the schema does.
 
-Every generation that has been left behind keeps a *frozen* copy of its models
-in its own module (`_aavso_starlist_legacy.py` for the legacy generation,
-`_aavso_starlist_v0_2.py` for 0.2, `_aavso_starlist_v0_3.py` for 0.3,
-`_aavso_starlist_v0_4.py` for 0.4), so
-that an old file can still be validated against the schema it was written for.
+Every generation that is left behind keeps a *frozen* copy of its models
+in its own module (`_aavso_starlist_v1.py` for generation 1, once there is a
+2.0.0), so that an old file can still be validated against the schema it was
+written for. There is no frozen module yet: 1.0.0 is the oldest version this
+package reads.
 The live models in `aavso_starlist_schema.py` are always the current generation.
 
-Every schema version is archived unchanged in a `v<version>/` folder under
-`aavso_starlist_schema_data/` (for example `v0.2.0/`). The
+Every schema version from 1.0.0 on is archived unchanged in a `v<version>/`
+folder under `aavso_starlist_schema_data/` (for example `v1.0.0/`). The
 `schema_definition.*` files directly under it are always the current schema; the archive is the record of what each version looked like. The tests
 require the current files to match the archive for `SCHEMA_VERSION`, so a
 schema change without a version bump fails `pytest`, and CI rejects a pull
 request that modifies or deletes an archived file. The tests also require each
-frozen model to generate exactly the newest archived schema of its generation
-(`legacy/` for the legacy models), which is what keeps it frozen.
+frozen model to generate exactly the newest archived schema of its generation,
+which is what keeps it frozen.
 
 #### Changing the schema
 
 First decide, from the policy above, whether the change starts a new
-generation. While the schema is `0.y.z`, every minor bump is a new generation,
-but only a breaking change takes one: a new optional field is a patch bump
-(0.2.0 → 0.2.1) and stays in the same generation. This is the convention
-Cargo uses for `0.y.z` versions, chosen so that a minor bump while `0.y.z`,
-like a major bump from 1.0.0 on, always means a migration is needed. The
-schema is now at 1.y.z: a breaking change is a major bump (1.y.z → 2.0.0)
-and starts a new generation, while a new optional field is a minor bump
-(1.0.0 → 1.1.0) and stays in the same one.
+generation. A breaking change is a major bump (1.y.z → 2.0.0) and starts a
+new generation, while a new optional field is a minor bump (1.0.0 → 1.1.0)
+and stays in the same one, so a major bump always means a migration is
+needed.
 
 The steps are listed in the order they are done. The ones marked *new
-generation only* are for a breaking change (0.2 → 0.3, or 1 → 2 from 1.0.0
-on). Any other change (a patch bump while `0.y.z`, a minor or patch bump from
-1.0.0 on) skips them: it only changes the models, bumps the version,
+generation only* are for a breaking change (1 → 2). Any other change (a minor
+or patch bump) skips them: it only changes the models, bumps the version,
 generates, archives and runs the tests.
+
+No breaking change has been made since 1.0.0, so the package holds no frozen
+module, no migration and no sample files yet. The ones for the versions
+before 1.0.0 can be seen at commit `78179ca`, the last that had them.
 
 1. *New generation only.* Before touching the live models, make a frozen copy
    of the models of the generation being left, in a new module named for it,
-   e.g. `_aavso_starlist_v0_2.py`, made when leaving 0.2. Copy
+   e.g. `_aavso_starlist_v1.py`, made when leaving generation 1. Copy
    `AAVSOFilters`, `StarItem`, `StarList` and `StarListSet` with their fields
    only: no mixins, no methods, no validators that upgrade. Replace anything
    computed from `SCHEMA_VERSION` (the `version` key and the `schema_version`
    examples and pattern) with the literal value. The module must not import
-   from `aavso_starlist_schema`. `_aavso_starlist_v0_2.py` is the example to
-   follow. Check the copy straight away with
+   from `aavso_starlist_schema`. Check the copy straight away with
    `uv run pytest -k test_frozen_model_matches_its_archive`: the test finds
-   every `_aavso_starlist_*.py` module by its name, registered or not, and
+   every `_aavso_starlist_v*.py` module by its name, registered or not, and
    passes once the copy generates the same schema as the newest archive of its
    generation, which before the version bump is the current schema.
 2. Change the live models in `aavso_starlist_schema.py`, bump
@@ -241,14 +256,10 @@ generates, archives and runs the tests.
 5. *New generation only.* Write a migration function from the old generation
    to the new one, and register it in `_MIGRATIONS` in
    `aavso_starlist_schema.py` together with the frozen `StarListSet`.
-   `_migrate_legacy_to_0_2` is the template for a no-op migration, when no
-   data has to change, and `_migrate_0_2_to_0_3` for one that fills in a new
-   required field. `_migrate_0_3_to_0_4` is the template for one that drops
-   what the new generation forbids and raises `ValueError`, naming the field,
-   for a file it cannot repair, and `_migrate_0_4_to_1` for one that also
-   repairs values that have an honest reading in the new generation
-   (uppercasing a code, turning a number given as a string into a number)
-   as well as refusing the rest. A migration is never edited once released. It
+   A migration fills in what the new generation requires, repairs values
+   that have an honest reading in it, and raises `ValueError`, naming the
+   field, for a file it cannot repair. A migration is never edited once
+   released. It
    takes a dict and returns the migrated dict; `upgrade()` stamps the target
    version on the result. It is given a deep copy, so it may modify its
    argument in place. Through `model_validate_json`, `model_validate` and the
@@ -262,20 +273,16 @@ generates, archives and runs the tests.
 6. *New generation only.* Add a `before.json`/`after.json` pair of sample
    files under
    `tests/data/migrations/<old generation>_to_<new generation>/`, e.g.
-   `legacy_to_0.2`, `0.3_to_0.4`, `0.4_to_1`. `before.json` must be valid for
+   `1_to_2`. `before.json` must be valid for
    the frozen model of the old generation and `after.json` for the new one.
 7. Run `uv run pytest`. It treats an unexpected `SchemaMigrationWarning` as an
    error, so a test that reads a file of an older generation must expect the
    warning with `pytest.warns(SchemaMigrationWarning)`; after a breaking bump
    that includes any test written when that generation was current.
 
-A breaking bump without its migration fails many tests, not one. With no
-migration out of the generation being left, files of every older generation
-have no path to the current one either, so each test that upgrades a legacy
-file fails too. Most report `DID NOT WARN`, because the upgrade stops before
-it warns; the traceback below shows the `UnsupportedSchemaVersionError` that
-names the generation with no migration and calls it a gap in the migration
-chain. Look first at
+A breaking bump without its migration leaves the files of the generation
+being left with no path to the current one, so every test that reads such a
+file fails with an `UnsupportedSchemaVersionError`. Look first at
 `test_migration_chain_reaches_current_generation`, which names the missing
 migration. A migration without its sample files fails
 `test_each_migration_step_matches_its_before_after_pair`.
@@ -283,14 +290,17 @@ migration. A migration without its sample files fails
 #### Reading starlist files
 
 Use the standard pydantic methods. `StarListSet.model_validate_json(text)`,
-`StarListSet.model_validate(data)` and the constructor all read older data. A
-file from an older generation goes through three steps:
+`StarListSet.model_validate(data)` and the constructor all read data of an
+older generation that has a migration. There is none yet, since 1.0.0 is the
+oldest version this package reads, so for now every file gets only step 3
+below; the first two steps apply once a breaking change leaves generation 1
+behind. A file from an older generation goes through three steps:
 
 1. It is validated against the frozen model of its own generation: is this
    file valid for the schema version it states? Keys that frozen model does
    not define are dropped first, at every level, without their values being
-   read, if that model ignores them (legacy, 0.2, 0.3); the 0.4 models
-   forbid them, so a 0.4 file with such a key fails step 1. Nothing
+   read, if that model ignores them; a model that forbids them, as the 1.0.0
+   models do, refuses a file with such a key in step 1. Nothing
    downstream may use a value no schema validated, even under a key a later
    generation defines.
    One-shot iterators such as generators and list-like containers (deques,
@@ -332,14 +342,8 @@ The first two steps are also available on their own:
   inside to the migrations as given, without converting them to plain data.
 
 `validate_as_written` answers only whether a file is valid for the generation
-of the version it claims. It does not apply anything a later version added:
-for instance a 0.3.x file may hold infinity or NaN, strings of any length,
-more than 100000 star items or a `stack` of 0, and a 0.4.x file an observer
-code that is not 2 to 7 uppercase letters, an `obs_time` not of the 1.0.0
-form, or a value outside a 1.0.0 limit, which `model_dump(mode="json")` of the
-result emits as they are. A boolean or numeric string in a numeric field is
-also accepted, but comes back as the number the 0.4 model read it as. To
-hold every file to the current schema, read it with
+of the version it claims. It does not apply anything a later generation
+added. To hold every file to the current schema, read it with
 `StarListSet.model_validate` or `validate_file(path)`, which upgrade it.
 
 A file from an older version of the current generation needs no migration; it
@@ -350,8 +354,8 @@ validation.
 
 A file from any newer version, even one in the same generation, is refused
 with `NewerSchemaVersionError`: this version cannot know what changed, and a
-newer version in the same generation (a patch while `0.y.z`, a minor from
-1.0.0 on) may add fields it would silently drop. The `schema_version` pattern in the generated schema lists exactly
+newer version in the same generation (a minor or a patch) may add fields it
+would silently drop. The `schema_version` pattern in the generated schema lists exactly
 the versions that are read without upgrading.
 
 When a file is upgraded, a `SchemaMigrationWarning` is issued naming the
@@ -365,16 +369,8 @@ field, so it reports its first bad star item, star list or software entry
 rather than all of them; a file of an older generation is checked against its
 frozen model, which reports every bad entry. A file a migration refuses in
 step 2, because the new generation cannot hold it, raises the same
-`ValidationError`. The 0.3 to 0.4 migration drops keys the 0.3 schema did not
-define (the 0.3 reader ignored them) and turns a `stack` of 0 or less into
-`null`, but a float that is infinite or NaN, a string longer than 0.4.0
-allows, or a star list of more than 100000 star items has no 0.4 form:
-the migration raises `ValueError` naming the field, and `upgrade()` called
-directly raises that `ValueError` itself. Likewise the 0.4 to 1 migration
-uppercases an observer code of 2 to 7 letters and turns a boolean, a string or
-bytes (or a numpy wrapper of one) in a numeric field into the number the 0.4
-reader read it as, but refuses any other value the 1.0.0 rules listed above
-forbid. The field
+`ValidationError`: the migration raises `ValueError` naming the field, and
+`upgrade()` called directly raises that `ValueError` itself. The field
 is named in the error message, not in pydantic's `loc` (which is empty), and
 only the first such problem is reported. Either way it is not a
 `MigrationResultError`, since the package is not at fault.
@@ -385,10 +381,10 @@ which is deliberately not a `ValueError`, so pydantic does not wrap them in a
 
 - `NewerSchemaVersionError`: the file was written against a newer schema than
   this version of the package understands. Upgrade the package.
-- `UnsupportedSchemaVersionError`: the version cannot be understood, was never
-  released (it is 0.2.0 or later, not newer than this package's version, and
-  has no `v<version>/` archive), or there is no migration path from
-  it.
+- `UnsupportedSchemaVersionError`: the version cannot be understood, is
+  before 1.0.0, was never released (it is not newer than this package's
+  version and has no `v<version>/` archive), or there is no migration path
+  from it.
 - `MigrationResultError`: the file was valid for its own version (step 1) but
   the upgraded data was not valid (step 3). That is a bug in a migration in
   this package, not a problem with the file.
