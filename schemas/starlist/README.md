@@ -130,7 +130,7 @@ The pre-commit hook described under Development does this automatically.
 ### Schema versioning
 
 The schema has its own hand-maintained semantic version, `SCHEMA_VERSION` in
-`src/aavso_starlist_schema/__init__.py`. It is deliberately **independent of the package
+`src/aavso_starlist_schema/_upgrade.py`. It is deliberately **independent of the package
 version** (which comes from git tags): the schema version identifies the
 contract that starlist files are written against, so it only changes when the
 schema itself changes.
@@ -209,7 +209,7 @@ in its own module in the package folder (`_aavso_starlist_v1.py` for generation 
 2.0.0), so that an old file can still be validated against the schema it was
 written for. There is no frozen module yet: 1.0.0 is the oldest version this
 package reads.
-The live models in `src/aavso_starlist_schema/__init__.py` are always the current generation.
+The live models in `src/aavso_starlist_schema/_models.py` are always the current generation.
 
 Every schema version from 1.0.0 on is archived unchanged in a `v<version>/`
 folder under `src/aavso_starlist_schema/data/` (for example `v1.0.0/`). The
@@ -250,14 +250,15 @@ that had them.
    every `_aavso_starlist_v*.py` module by its name, registered or not, and
    passes once the copy generates the same schema as the newest archive of its
    generation, which before the version bump is the current schema.
-2. Change the live models in `src/aavso_starlist_schema/__init__.py`, bump
-   `SCHEMA_VERSION` following the policy above, and add the new version to
-   `_RELEASED_VERSIONS` just below it.
+2. Change the live models in `src/aavso_starlist_schema/_models.py`. In
+   `src/aavso_starlist_schema/_upgrade.py`, bump `SCHEMA_VERSION` following
+   the policy above and add the new version to `_RELEASED_VERSIONS` just
+   below it.
 3. Run `uv run poe generate` to regenerate the reference schema files.
 4. Run `uv run poe archive` to copy them to their `v<SCHEMA_VERSION>/` archive.
 5. *New generation only.* Write a migration function from the old generation
    to the new one, and register it in `_MIGRATIONS` in
-   `src/aavso_starlist_schema/__init__.py` together with the frozen `StarListSet`.
+   `src/aavso_starlist_schema/_upgrade.py` together with the frozen `StarListSet`.
    A migration fills in what the new generation requires, repairs values
    that have an honest reading in it, and raises `ValueError`, naming the
    field, for a file it cannot repair. A migration is never edited once

@@ -20,11 +20,13 @@ import pytest
 
 import aavso_starlist_schema
 from aavso_starlist_schema import (
-    _MIGRATIONS,
-    _RELEASED_VERSIONS,
     DATA_DIR,
     SCHEMA_VERSION,
     StarListSet,
+)
+from aavso_starlist_schema._upgrade import (
+    _MIGRATIONS,
+    _RELEASED_VERSIONS,
     _generation,
     _parse_semver,
 )
@@ -190,7 +192,7 @@ def test_released_versions_match_the_archives():
     archived = [directory.name[1:] for _, directory in archived_versions()]
 
     assert list(_RELEASED_VERSIONS) == archived, (
-        "_RELEASED_VERSIONS in aavso_starlist_schema must list exactly the "
+        "_RELEASED_VERSIONS in aavso_starlist_schema/_upgrade.py must list exactly the "
         f"versions archived under {DATA_DIR.name}/, oldest first."
     )
 

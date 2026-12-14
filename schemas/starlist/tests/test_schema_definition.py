@@ -1,6 +1,8 @@
 import decimal
 import json
 import re
+import subprocess
+import sys
 from typing import Annotated, Optional
 
 import numpy as np
@@ -10,7 +12,6 @@ from astropy.table import MaskedColumn, Table
 from pydantic import ValidationError
 
 from aavso_starlist_schema import (
-    _OBS_TIME_PATTERN,
     DATA_DIR,
     SCHEMA_VERSION,
     AAVSOFilters,
@@ -18,13 +19,18 @@ from aavso_starlist_schema import (
     StarList,
     StarListSet,
     UnsupportedSchemaVersionError,
-    _generate_markdown,
-    _is_missing,
-    _type_name,
     cli,
     generate_star_list_set_schema,
     generate_starlist_schema,
     write_schema,
+)
+from aavso_starlist_schema._files import (
+    _generate_markdown,
+)
+from aavso_starlist_schema._models import (
+    _OBS_TIME_PATTERN,
+    _is_missing,
+    _type_name,
 )
 
 # The float fields of each model, as the next tests check them; the first test
@@ -1435,6 +1441,16 @@ def test_to_table_keeps_optional_star_item_column_plain_when_no_none():
 
     assert not isinstance(table["fwhm"], MaskedColumn)
     assert list(table["fwhm"]) == [3.4, 3.4]
+
+
+def test_importing_the_package_does_not_import_astropy():
+    # Only StarList.to_table needs astropy, and importing it would double the
+    # time it takes to import the package, so to_table imports it itself and
+    # importing the package must not. Checked in a new interpreter because
+    # this test session has already imported astropy.
+    code = "import sys, aavso_starlist_schema; sys.exit('astropy' in sys.modules)"
+
+    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
 
 
 def test_make_table_from_starlist():

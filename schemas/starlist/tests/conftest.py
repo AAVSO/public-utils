@@ -8,9 +8,11 @@ from _helpers import (
 )
 
 from aavso_starlist_schema import (
+    SCHEMA_VERSION,
+)
+from aavso_starlist_schema._upgrade import (
     _MIGRATIONS,
     _RELEASED_VERSIONS,
-    SCHEMA_VERSION,
     _Migration,
 )
 
@@ -46,12 +48,12 @@ def older_generation(mocker):
 
     Returns
     -------
-    aavso_starlist_schema._Migration
+    aavso_starlist_schema._upgrade._Migration
         The registered migration step.
     """
     step = _Migration(OlderStarListSet, SCHEMA_VERSION, drop_notes, OLDER_SUMMARY)
     mocker.patch.dict(_MIGRATIONS, {OLDER_GENERATION: step})
     mocker.patch(
-        "aavso_starlist_schema._RELEASED_VERSIONS", (OLDER_VERSION, *_RELEASED_VERSIONS)
+        "aavso_starlist_schema._upgrade._RELEASED_VERSIONS", (OLDER_VERSION, *_RELEASED_VERSIONS)
     )
     return step
