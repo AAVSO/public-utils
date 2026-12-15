@@ -10,7 +10,14 @@ import copy
 
 from pydantic import BaseModel, ConfigDict
 
-from aavso_starlist_schema import SCHEMA_VERSION, StarItem, StarList, _type_name
+from aavso_starlist_schema import (
+    SCHEMA_VERSION,
+    StarItem,
+    StarList,
+)
+from aavso_starlist_schema._models import (
+    _type_name,
+)
 
 # The made-up older generation below stands in for a real one in the tests of
 # the upgrade machinery, which has no real older generation to read: versions

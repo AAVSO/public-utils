@@ -35,8 +35,6 @@ from _helpers import (
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from aavso_starlist_schema import (
-    _MIGRATIONS,
-    _RELEASED_VERSIONS,
     SCHEMA_VERSION,
     AAVSOFilters,
     MigrationResultError,
@@ -44,12 +42,16 @@ from aavso_starlist_schema import (
     SchemaMigrationWarning,
     StarListSet,
     UnsupportedSchemaVersionError,
+    upgrade,
+    validate_as_written,
+)
+from aavso_starlist_schema._upgrade import (
+    _MIGRATIONS,
+    _RELEASED_VERSIONS,
     _generation,
     _Migration,
     _parse_semver,
     _prune_and_materialize,
-    upgrade,
-    validate_as_written,
 )
 
 # One directory per migration step, named <old generation>_to_<new generation>,
@@ -234,7 +236,7 @@ def test_older_version_of_current_generation_is_restamped(mocker):
     major, minor, patch = SCHEMA_VERSION.split(".")
     patched = f"{major}.{minor}.{int(patch) + 1}"
     data = {"schema_version": SCHEMA_VERSION, "star_lists": []}
-    mocker.patch("aavso_starlist_schema.SCHEMA_VERSION", patched)
+    mocker.patch("aavso_starlist_schema._upgrade.SCHEMA_VERSION", patched)
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -251,8 +253,8 @@ def test_model_restamps_older_version_of_current_generation(mocker):
     # pass-through handler, since the field pattern is fixed at import.
     major, minor, patch = SCHEMA_VERSION.split(".")
     patched = f"{major}.{minor}.{int(patch) + 1}"
-    mocker.patch("aavso_starlist_schema.SCHEMA_VERSION", patched)
-    mocker.patch("aavso_starlist_schema._RELEASED_VERSIONS", (SCHEMA_VERSION, patched))
+    mocker.patch("aavso_starlist_schema._upgrade.SCHEMA_VERSION", patched)
+    mocker.patch("aavso_starlist_schema._upgrade._RELEASED_VERSIONS", (SCHEMA_VERSION, patched))
 
     result = StarListSet._read_older_versions(
         {"schema_version": SCHEMA_VERSION, "star_lists": []}, lambda data: data
@@ -336,7 +338,7 @@ def test_version_that_was_never_released_raises(mocker):
     # patch bumps where the first was skipped.
     major, minor, patch = (int(part) for part in SCHEMA_VERSION.split("."))
     skipped = f"{major}.{minor}.{patch + 1}"
-    mocker.patch("aavso_starlist_schema.SCHEMA_VERSION", f"{major}.{minor}.{patch + 2}")
+    mocker.patch("aavso_starlist_schema._upgrade.SCHEMA_VERSION", f"{major}.{minor}.{patch + 2}")
 
     with pytest.raises(UnsupportedSchemaVersionError, match="never released"):
         StarListSet.model_validate({"schema_version": skipped, "star_lists": []})
@@ -349,7 +351,7 @@ def test_generation_left_without_a_migration_is_refused(mocker, next_generation_
     # A breaking bump whose migration out of the generation being left has
     # not been written must refuse a file of that generation by saying so.
     # Simulate a bump to the next generation with nothing registered.
-    mocker.patch("aavso_starlist_schema.SCHEMA_VERSION", next_generation_version)
+    mocker.patch("aavso_starlist_schema._upgrade.SCHEMA_VERSION", next_generation_version)
     data = {"schema_version": SCHEMA_VERSION, "star_lists": []}
 
     with pytest.raises(UnsupportedSchemaVersionError, match="there is no migration to"):
@@ -413,7 +415,7 @@ def test_upgraded_file_is_stamped_with_a_later_patch_version(mocker):
     # an upgraded file must still come out at the current version.
     major, minor, patch = SCHEMA_VERSION.split(".")
     patched = f"{major}.{minor}.{int(patch) + 1}"
-    mocker.patch("aavso_starlist_schema.SCHEMA_VERSION", patched)
+    mocker.patch("aavso_starlist_schema._upgrade.SCHEMA_VERSION", patched)
 
     with pytest.warns(SchemaMigrationWarning, match=re.escape(patched)):
         result = upgrade(older_data())
@@ -464,7 +466,7 @@ def _two_step_chain(mocker, complete):
         )
     mocker.patch.dict(_MIGRATIONS, steps)
     mocker.patch(
-        "aavso_starlist_schema._RELEASED_VERSIONS", ("0.8.0", OLDER_VERSION, SCHEMA_VERSION)
+        "aavso_starlist_schema._upgrade._RELEASED_VERSIONS", ("0.8.0", OLDER_VERSION, SCHEMA_VERSION)
     )
     return seen
 
@@ -761,7 +763,7 @@ def _record_arguments(mocker, step):
     ----------
     mocker : pytest_mock.MockerFixture
         Undoes the change after the test.
-    step : aavso_starlist_schema._Migration
+    step : aavso_starlist_schema._upgrade._Migration
         The registered step of the made-up older generation.
 
     Returns
@@ -845,7 +847,7 @@ def test_upgrade_called_directly_passes_values_through_unconverted(mocker):
     step = _Migration(OlderStarListSet, SCHEMA_VERSION, _record_argument, "recorded")
     mocker.patch.dict(_MIGRATIONS, {OLDER_GENERATION: step})
     mocker.patch(
-        "aavso_starlist_schema._RELEASED_VERSIONS", (OLDER_VERSION, SCHEMA_VERSION)
+        "aavso_starlist_schema._upgrade._RELEASED_VERSIONS", (OLDER_VERSION, SCHEMA_VERSION)
     )
     star_list = _older_python_data("instances")["star_lists"][0]
     data = {

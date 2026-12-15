@@ -15,9 +15,11 @@ from aavso_starlist_schema import (
     StarList,
     StarListSet,
     UnsupportedSchemaVersionError,
-    _report_validation,
     cli,
     validate_file,
+)
+from aavso_starlist_schema._files import (
+    _report_validation,
 )
 
 
