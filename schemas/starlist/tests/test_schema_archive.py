@@ -1,6 +1,6 @@
 """
 Every schema version is archived unchanged under
-``aavso_starlist_schema_data/v<version>/``; that directory is the record of what each version looked like. The current reference
+``src/aavso_starlist_schema/data/v<version>/``; that directory is the record of what each version looked like. The current reference
 files must match the archive for ``SCHEMA_VERSION``, so changing the schema
 without bumping the version fails here. CI separately rejects a pull request
 that modifies or deletes an archived file.
@@ -126,14 +126,15 @@ def _frozen_module_name(generation):
     Returns
     -------
     str
-        The module name, e.g. ``"_aavso_starlist_v1"`` for ``"1"``.
+        The module's full name, e.g.
+        ``"aavso_starlist_schema._aavso_starlist_v1"`` for ``"1"``.
     """
-    return FROZEN_PREFIX + generation
+    return f"aavso_starlist_schema.{FROZEN_PREFIX}{generation}"
 
 
 def frozen_generations():
     """
-    Find the frozen model modules next to ``aavso_starlist_schema.py``.
+    Find the frozen model modules in the ``aavso_starlist_schema`` package.
 
     This looks at the files, not at ``_MIGRATIONS``, so a frozen module is
     checked as soon as it exists, before its migration is registered.
@@ -189,7 +190,7 @@ def test_released_versions_match_the_archives():
     archived = [directory.name[1:] for _, directory in archived_versions()]
 
     assert list(_RELEASED_VERSIONS) == archived, (
-        "_RELEASED_VERSIONS in aavso_starlist_schema.py must list exactly the "
+        "_RELEASED_VERSIONS in aavso_starlist_schema must list exactly the "
         f"versions archived under {DATA_DIR.name}/, oldest first."
     )
 

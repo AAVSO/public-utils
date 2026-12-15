@@ -1,6 +1,6 @@
 """JSON-schema definition and generators for AAVSO smart-telescope starlists.
 
-This single-file module defines the pydantic models that describe an AAVSO Smart
+This package defines the pydantic models that describe an AAVSO Smart
 Telescope starlist (``StarItem``, ``StarList``, ``StarListSet``), helpers to emit
 the schema as JSON or as a markdown table, and a Fire-based command-line entry
 point.
@@ -35,13 +35,13 @@ from pydantic_core import (
 )
 
 try:
-    from _aavso_version import __version__  # top-level sibling, written by hatch-vcs
+    from ._version import __version__  # written by hatch-vcs when the package is built
 except ImportError:  # pragma: no cover - source tree without the generated file
     __version__ = "0.0.0"
 
 # Version of the *schema* (the contract manufacturers write files against). This is
 # deliberately independent of the package version above: bump it whenever the
-# generated schema under aavso_starlist_schema_data/ changes. The archive test
+# generated schema under data/ changes. The archive test
 # fails if the generated schema changes without bumping this constant.
 SCHEMA_VERSION = "1.0.0"
 
@@ -72,10 +72,9 @@ __all__ = [
     "SchemaMigrationWarning",
 ]
 
-# Reference schema files (a shipped deliverable) live alongside this module, both
-# in the source tree and in an installed wheel. The folder is named for the
-# package because a wheel installs it at the top level of site-packages.
-DATA_DIR = Path(__file__).parent / "aavso_starlist_schema_data"
+# Reference schema files (a shipped deliverable) live inside the package, both
+# in the source tree and in an installed wheel.
+DATA_DIR = Path(__file__).parent / "data"
 
 
 class AAVSOFilters(StrEnum):
@@ -1091,7 +1090,7 @@ def _supported_generation(data):
     if parsed not in _released_versions():
         raise UnsupportedSchemaVersionError(
             f"File has schema_version {original!r}, which was never released; "
-            f"see the archived versions under {DATA_DIR.name}/."
+            f"see the archived versions under {DATA_DIR.parent.name}/{DATA_DIR.name}/."
         )
     return generation
 
@@ -1619,7 +1618,7 @@ def generate_star_list_set_schema():
     Generate the JSON schema for a `StarListSet`.
 
     This is the schema of the file manufacturers submit, and what the
-    reference files under ``aavso_starlist_schema_data/`` and the command line tool produce.
+    reference files under ``data/`` and the command line tool produce.
 
     Returns
     -------
@@ -1824,6 +1823,3 @@ def cli():
 
     fire.Fire({"validate": _report_validation, "write-schema": write_schema})
 
-
-if __name__ == "__main__":
-    cli()

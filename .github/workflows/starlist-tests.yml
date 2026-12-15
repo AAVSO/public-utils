@@ -55,7 +55,7 @@ jobs:
           fetch-depth: 0
 
       - name: Check archived schema files are unchanged
-        # aavso_starlist_schema_data/v<version>/ is the permanent record of each
+        # src/aavso_starlist_schema/data/v<version>/ is the permanent record of each
         # schema version from 1.0.0 on. A PR
         # may add an archive but never modify, delete or rename one
         # (--diff-filter=a is every kind of change except an addition).
@@ -66,4 +66,4 @@ jobs:
           git fetch origin ${{ github.base_ref }}
           git diff --exit-code --name-only --diff-filter=a \
             origin/${{ github.base_ref }}... -- \
-            'aavso_starlist_schema_data/v[1-9]*'
+            'src/aavso_starlist_schema/data/v[1-9]*'

@@ -1,5 +1,5 @@
 # hatch-vcs generated version file
-_aavso_version.py
+src/aavso_starlist_schema/_version.py
 
 # Python
 __pycache__/
