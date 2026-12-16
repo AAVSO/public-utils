@@ -1,0 +1,67 @@
+name: Starlist schema package
+
+# Builds the aavso-starlist-schema package on every pull request that touches
+# it, and uploads it to PyPI when a GitHub release is published with a tag
+# named aavso-starlist-schema-v<version>. Pull requests never upload.
+#
+# The upload uses PyPI trusted publishing: PyPI trusts this repository, this
+# workflow's filename and the "pypi" environment, so renaming either one means
+# updating the publisher on pypi.org too.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'schemas/starlist/**'
+      - '.github/workflows/starlist-publish.yml'
+  release:
+    types: [published]
+
+jobs:
+  build:
+    # Every matching pull request builds. A release builds only if its tag
+    # marks it as a starlist release; the release trigger fires for every
+    # release in the repository and cannot filter by tag name itself.
+    if: >-
+      github.event_name == 'pull_request' ||
+      startsWith(github.event.release.tag_name, 'aavso-starlist-schema-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The package version is read from the git tag, so the tags and the
+          # history are needed. This also fetches origin/main for the check below.
+          fetch-depth: 0
+
+      - name: Refuse a release whose tag is not on main
+        if: github.event_name == 'release'
+        run: git merge-base --is-ancestor HEAD origin/main
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Build the sdist and wheel
+        working-directory: schemas/starlist
+        run: uv build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: schemas/starlist/dist/
+          if-no-files-found: error
+
+  publish:
+    if: >-
+      github.event_name == 'release' &&
+      startsWith(github.event.release.tag_name, 'aavso-starlist-schema-v')
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write  # required for PyPI trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
