@@ -39,6 +39,18 @@ jobs:
 
       - uses: astral-sh/setup-uv@v5
 
+      - name: Take the version from the release's tag
+        # Without this the build asks git for the version, and git chooses
+        # among every matching tag on the commit. When a release candidate and
+        # the final release are tagged on the same commit, the release
+        # candidate's tag can win, and the final release would be built as the
+        # release candidate again. Pull requests skip this step and keep the
+        # version git reports.
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: echo "SETUPTOOLS_SCM_PRETEND_VERSION=${TAG#aavso-starlist-schema-v}" >> "$GITHUB_ENV"
+
       - name: Build the sdist and wheel
         working-directory: schemas/starlist
         run: uv build
