@@ -46,10 +46,19 @@ jobs:
         # candidate's tag can win, and the final release would be built as the
         # release candidate again. Pull requests skip this step and keep the
         # version git reports.
+        #
+        # A tag with nothing after the "v" is refused, because the build ignores
+        # an empty version and would go back to asking git.
         if: github.event_name == 'release'
         env:
           TAG: ${{ github.event.release.tag_name }}
-        run: echo "SETUPTOOLS_SCM_PRETEND_VERSION=${TAG#aavso-starlist-schema-v}" >> "$GITHUB_ENV"
+        run: |
+          VERSION="${TAG#aavso-starlist-schema-v}"
+          if [[ -z "$VERSION" ]]; then
+            echo "::error::Release tag must include a version"
+            exit 1
+          fi
+          echo "SETUPTOOLS_SCM_PRETEND_VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Build the sdist and wheel
         working-directory: schemas/starlist
